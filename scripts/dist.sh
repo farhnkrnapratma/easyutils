@@ -20,7 +20,7 @@ version=$(sed -n 's/^EASYUTILS_VERSION=//p' lib/std/version.sh)
   exit 1
 }
 name=easyutils-$version
-tree=$(git stash create)
+tree=$(git stash create 2> /dev/null || true)
 tree=${tree:-HEAD}
 
 mkdir -p -- "$out"

@@ -14,7 +14,8 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER
 mkdir -p -- "$HOME"
 mnn::sync::env_noninteractive
 
-git init -q --bare -b main "$WORK/remote.git"
+git init -q --bare "$WORK/remote.git"
+git -C "$WORK/remote.git" symbolic-ref HEAD refs/heads/main
 git clone -q "$WORK/remote.git" "$WORK/seed" 2> /dev/null
 (cd "$WORK/seed" && echo one > f && git add f && git commit -qm one && git push -q origin HEAD:main) 2> /dev/null
 git clone -q "$WORK/remote.git" "$WORK/work" 2> /dev/null
