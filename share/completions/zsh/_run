@@ -26,15 +26,14 @@ _arguments -s -S \
   '(-f --file)'{-f+,--file=}'[Use this run.toml]:config file:_files' \
   '*'{-s+,--set=}'[Override a variable (NAME=VALUE)]:assignment:' \
   '--init[Create a starter run.toml in the current directory]' \
-  '--disable-log[Disable file logging]' \
+  '(--no-log --disable-log)'{--no-log,--disable-log}'[Disable file logging]' \
+  '--no-color[Disable colored output]' \
   '--trust[Trust the project file without asking, then run it]' \
   '(-c --gen-config)'{-c,--gen-config}'[Generate default config]' \
-  '--install-completions=[Select completions to install or update]:completion mode:(bash fish zsh nu all detect)' \
-  '(-i --install)'{-i,--install}'[Install binary, man page, detected completions]' \
-  '(-r --reinstall)'{-r,--reinstall}'[Reinstall binary, man page, selected completions]' \
-  '(-u --update)'{-u,--update}'[Update changed binary, man page, selected completions]' \
-  '(-x --uninstall)'{-x,--uninstall}'[Remove binary, man page, completions]' \
-  '(-p --purge)'{-p,--purge}'[Remove binary, man page, completions, and config]' \
-  '(-h --help)'{-h,--help}'[Show manual page]' \
+  '--self-update[Update easyutils to the latest release]' \
+  '--self-uninstall[Remove easyutils]' \
+  '--self-purge[Remove easyutils and its data]' \
+  '(-V --version)'{-V,--version}'[Print the version]' \
+  '(-h --help)'{-h,--help}'[Show help]' \
   '1:run target:_run_targets' \
   '*::argument:_run_rest'

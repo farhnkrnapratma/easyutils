@@ -27,7 +27,7 @@ std::log::msg()
     _std_log_pretty_line "$level" "$color" "$*"
     printf '%s\n' "$_STD_PRETTY" >&"$stream"
   else
-    printf '%s %s%-7s%s %s\n' "$_STD_TS" "$color" "$level" "$STD_C_RESET" "$*" >&"$stream"
+    printf '%s %s%-5s%s %s: %s\n' "$_STD_TS" "$color" "$level" "$STD_C_RESET" "$STD_TOOL" "$*" >&"$stream"
   fi
   if [[ -n ${STD_LOGFILE-} ]]; then
     printf '%s %-7s %s\n' "$_STD_TS" "$level" "$*" >> "$STD_LOGFILE"
@@ -38,7 +38,8 @@ _std_log_pretty_line()
 {
   case $1 in
     ERROR) _STD_PRETTY="$2${STD_SYM_ERR:-x}$STD_C_RESET $3" ;;
-    WARN) _STD_PRETTY="$2!$STD_C_RESET $3" ;;
+    WARN) _STD_PRETTY="$2${STD_SYM_WARN:-!}$STD_C_RESET $3" ;;
+    OK) _STD_PRETTY="$2${STD_SYM_OK:-+}$STD_C_RESET $3" ;;
     *) _STD_PRETTY=$3 ;;
   esac
 }

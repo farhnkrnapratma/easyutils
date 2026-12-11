@@ -1,25 +1,57 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2034,SC2209
+
+# SPDX-FileCopyrightText: 2026 Farhan Kurnia Pratama
+#
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 if [ -z "${BASH_VERSION:-}" ]; then
-  printf '%s: bash 4.4 or newer is required; run it with bash, not sh or zsh\n' "audit.sh" >&2
+  printf '%s: bash 4.4 or newer is required; run it with bash, not sh or zsh\n' "audit" >&2
   exit 1
 fi
 case ":$SHELLOPTS:" in
   *:posix:*)
-    printf '%s: bash 4.4 or newer is required; run it with bash, not sh (bash in POSIX mode)\n' "audit.sh" >&2
+    printf '%s: bash 4.4 or newer is required; run it with bash, not sh (bash in POSIX mode)\n' "audit" >&2
     exit 1
     ;;
 esac
 if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4))); then
-  printf '%s: bash 4.4 or newer is required (found %s)\n' "audit.sh" "$BASH_VERSION" >&2
+  for _eu_alt in /opt/homebrew/bin/bash /opt/local/bin/bash /usr/local/bin/bash; do
+    if [ -x "$_eu_alt" ] && "$_eu_alt" -c '((BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4)))' 2> /dev/null; then
+      exec "$_eu_alt" "$0" "$@"
+    fi
+  done
+  printf '%s: bash 4.4 or newer is required (found %s)\n' "audit" "$BASH_VERSION" >&2
   exit 1
 fi
-# shellcheck source-path=SCRIPTDIR
 set -Eeuo pipefail
 
-SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-LOG_TAG=audit
-# shellcheck source=../lib/common.sh
-source -- "$SCRIPT_DIR/../lib/common.sh"
+STD_TOOL=audit
+_eu_lib()
+{
+  local self=${BASH_SOURCE[0]} dir cand
+  while [[ -L $self ]]; do
+    dir=$(cd -P -- "$(dirname -- "$self")" && pwd)
+    self=$(readlink -- "$self")
+    [[ $self == /* ]] || self=$dir/$self
+  done
+  dir=$(cd -P -- "$(dirname -- "$self")" && pwd)
+  for cand in "$dir/../lib" "$dir/../share/easyutils/current/lib" "$dir/../share/easyutils/lib"; do
+    if [[ -f $cand/std/core.sh ]]; then
+      (cd -P -- "$cand" && pwd)
+      return 0
+    fi
+  done
+  return 1
+}
+EASYUTILS_LIB=$(_eu_lib) || {
+  printf '%s: easyutils library not found\n' "$STD_TOOL" >&2
+  exit 1
+}
+# shellcheck source=../lib/std/core.sh
+source -- "$EASYUTILS_LIB/std/core.sh"
+std::core::import term log cli version
+std::cli::refuse_root
 
 TARGET_DIR=
 AUDIT_ONLY=0
@@ -33,55 +65,62 @@ ENV_FILES=0
 usage()
 {
   cat << USAGE
-Usage: ${0##*/} <target_dir> [-a|--audit-only | -n|--dry-run]
+Usage: audit [OPTIONS] <target_dir>
 
 Enforce 700 on directories and *.sh scripts, 600 on other files and 644 on
 public keys inside <target_dir>, and report unencrypted .env files. The tree
 is read once; fixes are applied in batches per mode.
 
+Options:
   -a, --audit-only  only report problems, do not change anything
-  -n, --dry-run     same as --audit-only; print the chmod that would run
+  -n, --dry-run     same as --audit-only
+      --no-color    disable colored output
+  -V, --version     print the version
   -h, --help        show this help
+
+Exit status: 0 success, 1 failure, 2 usage error, 130 interrupted by SIGINT,
+143 terminated by SIGTERM.
 USAGE
 }
 
 while (($#)); do
   case $1 in
     -a | --audit-only | -n | --dry-run) AUDIT_ONLY=1 ;;
+    --no-color) STD_COLOR_MODE=never ;;
+    -V | --version)
+      std::version::print
+      exit 0
+      ;;
     -h | --help)
       usage
       exit 0
       ;;
-    -*)
-      usage >&2
-      fail "Unknown option: $1"
-      ;;
+    -*) std::cli::usage_die "unknown option: $1 (see audit --help)" ;;
     *)
-      [[ -z $TARGET_DIR ]] || fail "Only one target directory is allowed."
+      [[ -z $TARGET_DIR ]] || std::cli::usage_die "only one target directory is allowed"
       TARGET_DIR=$1
       ;;
   esac
   shift
 done
 
-if [[ -z $TARGET_DIR ]]; then
-  usage >&2
-  fail "Missing target directory."
-fi
-[[ -d $TARGET_DIR ]] || fail "Target directory does not exist: $TARGET_DIR"
-refuse_root
-require_home
-require_commands find chmod
+std::term::init_color
+[[ -n $TARGET_DIR ]] || std::cli::usage_die "missing target directory (see audit --help)"
+[[ -d $TARGET_DIR ]] || std::cli::die "target directory does not exist: $TARGET_DIR"
+[[ -n ${HOME-} && $HOME == /* ]] || std::cli::die "HOME must be set to an absolute path"
+for _audit_cmd in find chmod; do
+  command -v "$_audit_cmd" > /dev/null 2>&1 || std::cli::die "required command not found: $_audit_cmd"
+done
 TARGET_DIR=$(cd -- "$TARGET_DIR" && pwd -P)
 case $TARGET_DIR in
-  / | "$(cd -- "$HOME" && pwd -P)") fail "Refusing to harden $TARGET_DIR" ;;
+  / | "$(cd -- "$HOME" && pwd -P)") std::cli::die "refusing to harden $TARGET_DIR" ;;
 esac
 
 queue_fix()
 {
   local path=$1 mode=$2 label=$3
   ISSUES=$((ISSUES + 1))
-  log "Audit: $label: $path"
+  std::log::info "Audit: $label: $path"
   case $mode in
     700) FIX_700+=("$path") ;;
     600) FIX_600+=("$path") ;;
@@ -118,7 +157,7 @@ scan()
     case $base in
       .env*)
         env_count=$((env_count + 1))
-        log "Audit: VULNERABILITY: Unencrypted .env file: $path"
+        std::log::info "Audit: VULNERABILITY: Unencrypted .env file: $path"
         ;;
     esac
     case $type in
@@ -163,27 +202,27 @@ apply_fixes()
     esac
     ((${#group[@]})) || continue
     for ((i = 0; i < ${#group[@]}; i += FIX_BATCH)); do
-      if ! chmod -- "$mode" "${group[@]:i:FIX_BATCH}"; then
-        warn "Cannot change mode to $mode on some entries"
+      if ! find -P "${group[@]:i:FIX_BATCH}" -maxdepth 0 \( -type f -o -type d \) -exec chmod -- "$mode" {} +; then
+        std::log::warn "cannot change mode to $mode on some entries"
         return 1
       fi
     done
-    log "Set mode $mode on ${#group[@]} entrie(s)."
+    std::log::info "Set mode $mode on ${#group[@]} entrie(s)."
   done
 }
 
-log "Running security audit on: $TARGET_DIR"
+std::log::info "Running security audit on: $TARGET_DIR"
 scan
 if ((ISSUES == 0)); then
-  log "Permissions are already hardened."
+  std::log::info "Permissions are already hardened."
 elif ((AUDIT_ONLY)); then
-  log "Audit only: $ISSUES permission issue(s) left unchanged."
+  std::log::info "Audit only: $ISSUES permission issue(s) left unchanged."
 else
-  apply_fixes || fail "Some permissions could not be changed."
-  log "Enforced 700 on directories and scripts, 600 on files (644 for public keys)."
+  apply_fixes || std::cli::die "some permissions could not be changed"
+  std::log::info "Enforced 700 on directories and scripts, 600 on files (644 for public keys)."
 fi
 
 if ((ENV_FILES > 0)); then
-  warn "$ENV_FILES unencrypted .env file(s) found."
+  std::log::warn "$ENV_FILES unencrypted .env file(s) found."
 fi
-log "Audit/Hardening process completed."
+std::log::info "Audit/Hardening process completed."

@@ -2,7 +2,6 @@
 
 # SPDX-FileCopyrightText: 2026 Farhan Kurnia Pratama
 #
-# SPDX-License-Identifier: MIT OR Apache-2.0
 
 if [ -z "${BASH_VERSION:-}" ]; then
   printf '%s: bash 4.4 or newer is required; run it with bash, not sh or zsh\n' "run" >&2
@@ -49,13 +48,12 @@ EASYUTILS_LIB=$(_eu_lib) || {
 }
 # shellcheck source=../lib/std/core.sh
 source -- "$EASYUTILS_LIB/std/core.sh"
-std::core::import term log cli fs proc lock xdg self toml config
+std::core::import term log cli fs proc lock xdg self version toml config
 
 SCRIPT_NAME="$(basename -- "${BASH_SOURCE[0]}")"
 readonly SCRIPT_NAME
 readonly CONFIG_NAME="run.toml"
 readonly TARGET_RE='^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)?$'
-readonly RUN_LIBS=(toml.sh tool.sh config.sh)
 std::config::define schema int 1
 std::config::define core.log bool true
 std::config::define core.on_error enum continue continue stop
@@ -67,8 +65,6 @@ LOG_FILE=""
 RUN_ON_ERROR='continue'
 STD_DRY_RUN=0
 ACTION=""
-INSTALL_COMPLETIONS="detect"
-INSTALL_COMPLETIONS_FROM_CLI=0
 DISABLE_LOG=0
 DISABLE_LOG_FROM_CLI=0
 CONFIG_FILE=""
@@ -118,12 +114,6 @@ init_colors()
   fi
 }
 
-fatal_before_logging()
-{
-  printf 'run: %s\n' "$*" >&2
-  exit 1
-}
-
 format_command()
 {
   local arg quoted output=""
@@ -143,7 +133,7 @@ _init_logging_strict()
     LOGGING_READY=0
     return 0
   fi
-  LOG_DIR="$(get_xdg_state_home)/run"
+  LOG_DIR="$(std::xdg::state_dir run)"
   LOG_FILE="$LOG_DIR/run-$(date +%Y%m%d).log"
   [[ $LOG_DIR == /* ]] || {
     log_unavailable "log directory must be absolute: $LOG_DIR"
@@ -252,7 +242,7 @@ write_log_header()
     printf 'shell: %s\n' "$shell_name"
     printf 'started_at: %s\n' "$RUN_STARTED_AT"
     printf 'command: %s\n' "$RUN_COMMAND"
-    printf 'std::log::file: %s\n' "$LOG_FILE"
+    printf 'log_file: %s\n' "$LOG_FILE"
     printf '%s\n' '-------------------------'
   } >> "$LOG_FILE"
 }
@@ -287,130 +277,12 @@ on_err()
   std::log::error "Command failed (exit=$exit_code, line=$line_no): $command_name"
 }
 
-get_script_path()
-{
-  local script_dir script_name
-  script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-  script_name="$(basename -- "${BASH_SOURCE[0]}")"
-  printf '%s/%s\n' "$script_dir" "$script_name"
-}
-
-get_bundle_dir()
-{
-  local script_dir env_dir recorded_dir
-  script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-  if [[ -f $script_dir/man/run.1 || -d $script_dir/completions ]]; then
-    printf '%s\n' "$script_dir"
-    return 0
-  fi
-  env_dir="${RUN_SOURCE_DIR:-}"
-  if [[ -n $env_dir && $env_dir == /* ]]; then
-    env_dir="$(cd -- "$env_dir" && pwd -P)"
-    if [[ -f $env_dir/man/run.1 || -d $env_dir/completions ]]; then
-      printf '%s\n' "$env_dir"
-      return 0
-    fi
-  fi
-  if recorded_dir="$(get_recorded_source_dir)"; then
-    printf '%s\n' "$recorded_dir"
-    return 0
-  fi
-  printf '%s\n' "$script_dir"
-}
-
 # A checkout is a directory owned by the current user, not writable by others,
 # that holds run.sh and its man page.
-is_source_bundle()
-{
-  local -r dir="$1"
-  [[ $dir == /* && -d $dir && ! -L $dir && -O $dir ]] || return 1
-  ! is_group_or_other_writable "$dir" || return 1
-  [[ -f $dir/run.sh && ! -L $dir/run.sh && -f $dir/man/run.1 ]]
-}
-
-get_source_record_path()
-{
-  printf '%s\n' "$(get_xdg_data_home)/run/source"
-}
-
 # The checkout recorded by the last install, reinstall or update run from it,
 # which lets the installed copy update itself.
-get_recorded_source_dir()
-{
-  local base record dir=""
-  base="${XDG_DATA_HOME:-${HOME:-}/.local/share}"
-  [[ $base == /* && $base != *"/../"* && $base != */.. ]] || return 1
-  record="$base/run/source"
-  [[ -f $record && ! -L $record && -O $record ]] || return 1
-  ! is_group_or_other_writable "$record" || return 1
-  IFS= read -r dir < "$record" || [[ -n $dir ]] || return 1
-  is_source_bundle "$dir" || return 1
-  printf '%s\n' "$dir"
-}
-
 # The script to install: the checkout's copy when one is known, otherwise the
 # running script.
-get_source_script_path()
-{
-  local bundle_dir
-  bundle_dir="$(get_bundle_dir)"
-  if [[ -f $bundle_dir/run.sh && ! -L $bundle_dir/run.sh ]]; then
-    printf '%s\n' "$bundle_dir/run.sh"
-  else
-    get_script_path
-  fi
-}
-
-require_source_script()
-{
-  local -r bin_path="$(get_bin_path)"
-  if [[ -e $bin_path && "$(get_source_script_path)" -ef $bin_path ]]; then
-    std::cli::die "Source checkout not found. Run run.sh --update from the checkout once, or set RUN_SOURCE_DIR."
-  fi
-}
-
-record_source_dir()
-{
-  if ((STD_DRY_RUN)); then
-    std::log::dry "record the source directory"
-    return 0
-  fi
-  local bundle_dir record dir tmpfile current=""
-  bundle_dir="$(get_bundle_dir)"
-  is_source_bundle "$bundle_dir" || return 0
-  record="$(get_source_record_path)"
-  if [[ -f $record && ! -L $record ]]; then
-    IFS= read -r current < "$record" || true
-  fi
-  [[ $current != "$bundle_dir" ]] || return 0
-  dir="$(dirname -- "$record")"
-  ensure_owned_directory "Source record" "$dir"
-  [[ ! -L $record && ! -d $record ]] || std::cli::die "Source record path is unsafe: $record"
-  tmpfile="$(make_temp_file_in_dir "$dir" ".source.XXXXXX")"
-  printf '%s\n' "$bundle_dir" > "$tmpfile"
-  mv -f -- "$tmpfile" "$record"
-  std::log::info "$(printf 'Source recorded: %q' "$bundle_dir")"
-}
-
-remove_source_record()
-{
-  if ((STD_DRY_RUN)); then
-    std::log::dry "remove the source record"
-    return 0
-  fi
-  local record dir
-  record="$(get_source_record_path)"
-  dir="$(dirname -- "$record")"
-  if path_exists "$record"; then
-    [[ ! -L $record && ! -d $record ]] || std::cli::die "Source record path is unsafe: $record"
-    rm -- "$record"
-    std::log::info "$(printf 'Source record removed: %q' "$record")"
-  fi
-  if path_exists "$dir" && [[ ! -L $dir && -d $dir && -O $dir ]]; then
-    rmdir -- "$dir" 2> /dev/null || true
-  fi
-}
-
 require_install_cmd()
 {
   if ! command -v install > /dev/null 2>&1; then
@@ -429,49 +301,6 @@ make_temp_file_in_dir()
   local dir="$1"
   local template="$2"
   mktemp "$dir/$template"
-}
-
-require_absolute_base()
-{
-  local name="$1"
-  local value="$2"
-
-  [[ $value == /* ]] || std::cli::die "$name must be an absolute path: $value"
-  [[ $value != *"/../"* && $value != */.. ]] || std::cli::die "$name must not contain ..: $value"
-}
-
-get_xdg_config_home()
-{
-  local base="${XDG_CONFIG_HOME:-$HOME/.config}"
-  require_absolute_base "XDG_CONFIG_HOME" "$base"
-  printf '%s\n' "$base"
-}
-
-get_xdg_data_home()
-{
-  local base="${XDG_DATA_HOME:-$HOME/.local/share}"
-  require_absolute_base "XDG_DATA_HOME" "$base"
-  printf '%s\n' "$base"
-}
-
-get_xdg_state_home()
-{
-  local base="${XDG_STATE_HOME:-$HOME/.local/state}"
-  require_absolute_base "XDG_STATE_HOME" "$base"
-  printf '%s\n' "$base"
-}
-
-get_home_dir()
-{
-  require_absolute_base "HOME" "$HOME"
-  printf '%s\n' "$HOME"
-}
-
-validate_install_bases()
-{
-  require_absolute_base "HOME" "$HOME"
-  require_absolute_base "XDG_CONFIG_HOME" "${XDG_CONFIG_HOME:-$HOME/.config}"
-  require_absolute_base "XDG_DATA_HOME" "${XDG_DATA_HOME:-$HOME/.local/share}"
 }
 
 is_group_or_other_writable()
@@ -540,144 +369,6 @@ ensure_owned_directory()
   fi
 }
 
-atomic_install_file()
-{
-  if ((STD_DRY_RUN)); then
-    std::log::dry "install $2"
-    return 0
-  fi
-  local source="$1" dest="$2" mode="$3" label="$4"
-  if ! std::fs::install_file "$source" "$dest" "$mode"; then
-    std::log::error "$(printf 'Failed to install %s: %q' "$label" "$dest")"
-    exit 1
-  fi
-}
-
-get_config_path()
-{
-  printf '%s\n' "$(get_xdg_config_home)/run/config.toml"
-}
-
-get_bin_path()
-{
-  printf '%s\n' "$(get_home_dir)/.local/bin/run"
-}
-
-get_man_install_path()
-{
-  printf '%s\n' "$(get_xdg_data_home)/man/man1/run.1"
-}
-
-get_man_source_path()
-{
-  local bundle_dir candidate
-  bundle_dir="$(get_bundle_dir)"
-  candidate="$bundle_dir/man/run.1"
-  if [[ -f $candidate ]]; then
-    printf '%s\n' "$candidate"
-    return
-  fi
-
-  candidate="$bundle_dir/run.1"
-  if [[ -f $candidate ]]; then
-    printf '%s\n' "$candidate"
-  fi
-}
-
-get_bash_completion_install_path()
-{
-  printf '%s\n' "$(get_xdg_data_home)/bash-completion/completions/run"
-}
-
-get_fish_completion_install_path()
-{
-  printf '%s\n' "$(get_xdg_data_home)/fish/vendor_completions.d/run.fish"
-}
-
-get_zsh_completion_install_path()
-{
-  printf '%s\n' "$(get_xdg_data_home)/zsh/site-functions/_run"
-}
-
-get_nu_completion_install_path()
-{
-  printf '%s\n' "$(get_xdg_config_home)/nushell/completions/run.nu"
-}
-
-get_completion_source_path()
-{
-  local file="$1"
-  local bundle_dir candidate
-  bundle_dir="$(get_bundle_dir)"
-  candidate="$bundle_dir/completions/$file"
-  if [[ -f $candidate ]]; then
-    printf '%s\n' "$candidate"
-  fi
-}
-
-get_bash_completion_source_path()
-{
-  get_completion_source_path "run.bash"
-}
-
-get_fish_completion_source_path()
-{
-  get_completion_source_path "run.fish"
-}
-
-get_zsh_completion_source_path()
-{
-  get_completion_source_path "_run"
-}
-
-get_nu_completion_source_path()
-{
-  get_completion_source_path "run.nu"
-}
-
-normalize_completion_value()
-{
-  local value
-  value="$(printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]')"
-  case "$value" in
-    bash | fish | zsh | nu | all | detect)
-      printf '%s\n' "$value"
-      ;;
-    *)
-      return 1
-      ;;
-  esac
-}
-
-set_install_completions()
-{
-  local normalized
-  normalized="$(normalize_completion_value "$1")" || std::cli::usage_die "Invalid completion mode: $1. Valid: bash, fish, zsh, nu, all, detect"
-  INSTALL_COMPLETIONS="$normalized"
-  INSTALL_COMPLETIONS_FROM_CLI=1
-}
-
-completion_mode_selects()
-{
-  local shell_name="$1"
-  local binary_name="$2"
-
-  case "$INSTALL_COMPLETIONS" in
-    all)
-      return 0
-      ;;
-    detect)
-      command -v "$binary_name" > /dev/null 2>&1
-      ;;
-    "$shell_name")
-      return 0
-      ;;
-    *)
-      return 1
-      ;;
-  esac
-}
-
 validate_config_file()
 {
   local config_path="$1"
@@ -706,366 +397,6 @@ validate_config_file()
     std::log::error "$(printf 'Config file is writable by group or others: %q' "$config_path")"
     exit 1
   fi
-}
-
-install_binary()
-{
-  local mode="$1"
-  local dest_dir dest_path script_path had_dest
-
-  had_dest=0
-
-  dest_path="$(get_bin_path)"
-  dest_dir="$(dirname -- "$dest_path")"
-  script_path="$(get_source_script_path)"
-
-  if [[ ! -f $script_path ]]; then
-    std::log::error 'Unable to resolve script path for install.'
-    exit 1
-  fi
-
-  if [[ $script_path == "$dest_path" ]]; then
-    std::log::warn "$(printf 'Already installed: %q' "$dest_path")"
-    return
-  fi
-
-  if path_exists "$dest_path"; then
-    had_dest=1
-    if [[ -d $dest_path ]]; then
-      std::log::error "$(printf 'Binary path is a directory: %q' "$dest_path")"
-      exit 1
-    fi
-    if [[ -L $dest_path ]]; then
-      std::log::error "$(printf 'Binary path is a symlink: %q' "$dest_path")"
-      exit 1
-    fi
-    if [[ $mode == "install" ]]; then
-      std::log::warn "$(printf 'Already installed: %q' "$dest_path")"
-      return
-    fi
-  fi
-
-  ensure_owned_directory "Binary" "$dest_dir"
-  atomic_install_file "$script_path" "$dest_path" "0755" "Binary"
-  if [[ $mode == "reinstall" && $had_dest -eq 1 ]]; then
-    std::log::info "$(printf 'Reinstalled: %q' "$dest_path")"
-  else
-    std::log::info "$(printf 'Installed: %q' "$dest_path")"
-  fi
-}
-
-install_man()
-{
-  local mode="$1"
-  local source dest_path dest_dir had_dest
-
-  had_dest=0
-
-  source="$(get_man_source_path)"
-  if [[ -z $source ]]; then
-    std::log::error 'Man page source not found.'
-    exit 1
-  fi
-  if [[ -L $source ]]; then
-    std::log::error "$(printf 'Man page source is a symlink: %q' "$source")"
-    exit 1
-  fi
-
-  dest_path="$(get_man_install_path)"
-  dest_dir="$(dirname -- "$dest_path")"
-
-  if path_exists "$dest_path"; then
-    had_dest=1
-    if [[ -d $dest_path ]]; then
-      std::log::error "$(printf 'Man page path is a directory: %q' "$dest_path")"
-      exit 1
-    fi
-    if [[ -L $dest_path ]]; then
-      std::log::error "$(printf 'Man page path is a symlink: %q' "$dest_path")"
-      exit 1
-    fi
-    if [[ $mode == "install" ]]; then
-      std::log::warn "$(printf 'Man page already installed: %q' "$dest_path")"
-      return
-    fi
-  fi
-
-  ensure_owned_directory "Man page" "$dest_dir"
-  atomic_install_file "$source" "$dest_path" "0644" "Man page"
-  if [[ $mode == "reinstall" && $had_dest -eq 1 ]]; then
-    std::log::info "$(printf 'Man page reinstalled: %q' "$dest_path")"
-  else
-    std::log::info "$(printf 'Man page installed: %q' "$dest_path")"
-  fi
-}
-
-install_completion_file()
-{
-  local mode="$1"
-  local label="$2"
-  local source="$3"
-  local dest="$4"
-  local dest_dir had_dest
-
-  if [[ -z $source || ! -f $source ]]; then
-    std::log::error "$(printf '%s completion source not found.' "$label")"
-    exit 1
-  fi
-  if [[ -L $source ]]; then
-    std::log::error "$(printf '%s completion source is a symlink: %q' "$label" "$source")"
-    exit 1
-  fi
-
-  dest_dir="$(dirname -- "$dest")"
-  had_dest=0
-
-  ensure_owned_directory "$label completion" "$dest_dir"
-
-  if path_exists "$dest"; then
-    had_dest=1
-    if [[ -d $dest ]]; then
-      std::log::error "$(printf '%s completion path is a directory: %q' "$label" "$dest")"
-      exit 1
-    fi
-    if [[ -L $dest ]]; then
-      std::log::error "$(printf '%s completion path is a symlink: %q' "$label" "$dest")"
-      exit 1
-    fi
-    if [[ $mode == "install" ]]; then
-      std::log::warn "$(printf '%s completion already installed: %q' "$label" "$dest")"
-      return
-    fi
-  fi
-
-  atomic_install_file "$source" "$dest" "0644" "$label completion"
-  if [[ $mode == "reinstall" && $had_dest -eq 1 ]]; then
-    std::log::info "$(printf '%s completion reinstalled: %q' "$label" "$dest")"
-  else
-    std::log::info "$(printf '%s completion installed: %q' "$label" "$dest")"
-  fi
-}
-
-install_selected_completion()
-{
-  local mode="$1"
-  local shell_name="$2"
-  local binary_name="$3"
-  local label="$4"
-  local source="$5"
-  local dest="$6"
-
-  if completion_mode_selects "$shell_name" "$binary_name"; then
-    install_completion_file "$mode" "$label" "$source" "$dest"
-  elif [[ $INSTALL_COMPLETIONS == "detect" ]]; then
-    std::log::warn "$(printf '%s shell not detected; completion not installed.' "$label")"
-  fi
-}
-
-install_completions()
-{
-  local mode="$1"
-
-  install_selected_completion "$mode" "bash" "bash" "Bash" "$(get_bash_completion_source_path)" "$(get_bash_completion_install_path)"
-  install_selected_completion "$mode" "fish" "fish" "Fish" "$(get_fish_completion_source_path)" "$(get_fish_completion_install_path)"
-  install_selected_completion "$mode" "zsh" "zsh" "Zsh" "$(get_zsh_completion_source_path)" "$(get_zsh_completion_install_path)"
-  install_selected_completion "$mode" "nu" "nu" "Nu" "$(get_nu_completion_source_path)" "$(get_nu_completion_install_path)"
-}
-
-files_differ()
-{
-  local source="$1"
-  local dest="$2"
-
-  [[ -f $dest ]] || return 0
-  ! cmp -s -- "$source" "$dest"
-}
-
-update_file_if_changed()
-{
-  local label="$1"
-  local source="$2"
-  local dest="$3"
-  local mode="$4"
-  local dest_dir
-
-  if [[ -z $source || ! -f $source ]]; then
-    if path_exists "$dest"; then
-      std::log::warn "$(printf '%s source not found; leaving installed file unchanged: %q' "$label" "$dest")"
-      return
-    fi
-    std::log::error "$(printf '%s source not found.' "$label")"
-    exit 1
-  fi
-  if [[ -L $source ]]; then
-    std::log::error "$(printf '%s source is a symlink: %q' "$label" "$source")"
-    exit 1
-  fi
-
-  dest_dir="$(dirname -- "$dest")"
-  ensure_owned_directory "$label" "$dest_dir"
-
-  if path_exists "$dest"; then
-    if [[ -d $dest ]]; then
-      std::log::error "$(printf '%s path is a directory: %q' "$label" "$dest")"
-      exit 1
-    fi
-    if [[ -L $dest ]]; then
-      std::log::error "$(printf '%s path is a symlink: %q' "$label" "$dest")"
-      exit 1
-    fi
-    if ! files_differ "$source" "$dest"; then
-      std::log::warn "$(printf '%s unchanged: %q' "$label" "$dest")"
-      return
-    fi
-  fi
-
-  atomic_install_file "$source" "$dest" "$mode" "$label"
-  std::log::info "$(printf '%s updated: %q' "$label" "$dest")"
-}
-
-update_selected_completion()
-{
-  local shell_name="$1"
-  local binary_name="$2"
-  local label="$3"
-  local source="$4"
-  local dest="$5"
-
-  if completion_mode_selects "$shell_name" "$binary_name"; then
-    update_file_if_changed "$label completion" "$source" "$dest" "0644"
-  elif [[ $INSTALL_COMPLETIONS == "detect" ]]; then
-    std::log::warn "$(printf '%s shell not detected; completion not updated.' "$label")"
-  fi
-}
-
-update_completions()
-{
-  update_selected_completion "bash" "bash" "Bash" "$(get_bash_completion_source_path)" "$(get_bash_completion_install_path)"
-  update_selected_completion "fish" "fish" "Fish" "$(get_fish_completion_source_path)" "$(get_fish_completion_install_path)"
-  update_selected_completion "zsh" "zsh" "Zsh" "$(get_zsh_completion_source_path)" "$(get_zsh_completion_install_path)"
-  update_selected_completion "nu" "nu" "Nu" "$(get_nu_completion_source_path)" "$(get_nu_completion_install_path)"
-}
-
-install_self()
-{
-  require_install_cmd
-  install_binary "install"
-  install_man "install"
-  install_completions "install"
-  install_libs
-  generate_config
-  record_source_dir
-}
-
-install_libs()
-{
-  local dest lib
-  dest="$(get_xdg_data_home)/archive-tools/lib"
-  if ((STD_DRY_RUN)); then
-    for lib in "${RUN_LIBS[@]}"; do
-      std::log::dry "install $RUN_LIB_DIR/$lib -> $dest/$lib"
-    done
-    return 0
-  fi
-  install -d -m 0700 -- "$dest" || std::cli::die "Cannot create $dest"
-  for lib in "${RUN_LIBS[@]}"; do
-    [[ $RUN_LIB_DIR/$lib -ef $dest/$lib ]] && continue
-    atomic_install_file "$RUN_LIB_DIR/$lib" "$dest/$lib" 0644 "$lib" || std::cli::die "Cannot install $lib"
-  done
-}
-
-reinstall_self()
-{
-  require_install_cmd
-  require_source_script
-  install_binary "reinstall"
-  install_man "reinstall"
-  install_completions "reinstall"
-  install_libs
-  record_source_dir
-}
-
-update_self()
-{
-  require_install_cmd
-  require_source_script
-  update_file_if_changed "Binary" "$(get_source_script_path)" "$(get_bin_path)" "0755"
-  update_file_if_changed "Man page" "$(get_man_source_path)" "$(get_man_install_path)" "0644"
-  update_completions
-  install_libs
-  record_source_dir
-}
-
-uninstall_file()
-{
-  if ((STD_DRY_RUN)); then
-    std::log::dry "remove $2"
-    return 0
-  fi
-  local label="$1"
-  local path="$2"
-
-  if path_exists "$path"; then
-    if [[ -L $path ]]; then
-      std::log::error "$(printf '%s path is a symlink: %q' "$label" "$path")"
-      exit 1
-    fi
-    if [[ -d $path ]]; then
-      std::log::error "$(printf '%s path is a directory: %q' "$label" "$path")"
-      exit 1
-    fi
-    rm -- "$path"
-    std::log::info "$(printf '%s removed: %q' "$label" "$path")"
-  else
-    std::log::warn "$(printf '%s not installed: %q' "$label" "$path")"
-  fi
-}
-
-uninstall_self()
-{
-  uninstall_file "Binary" "$(get_bin_path)"
-  uninstall_file "Man page" "$(get_man_install_path)"
-  uninstall_file "Bash completion" "$(get_bash_completion_install_path)"
-  uninstall_file "Fish completion" "$(get_fish_completion_install_path)"
-  uninstall_file "Zsh completion" "$(get_zsh_completion_install_path)"
-  uninstall_file "Nu completion" "$(get_nu_completion_install_path)"
-  remove_source_record
-}
-
-remove_config()
-{
-  if ((STD_DRY_RUN)); then
-    std::log::dry "remove the configuration"
-    return 0
-  fi
-  local config_path
-
-  config_path="$(get_config_path)"
-
-  if path_exists "$config_path"; then
-    if [[ -L $config_path ]]; then
-      std::log::error "$(printf 'Config file is a symlink: %q' "$config_path")"
-      exit 1
-    fi
-    if [[ -d $config_path ]]; then
-      std::log::error "$(printf 'Config path is a directory: %q' "$config_path")"
-      exit 1
-    fi
-    if [[ ! -O $config_path ]]; then
-      std::log::error "$(printf 'Config file is not owned by current user: %q' "$config_path")"
-      exit 1
-    fi
-    rm -- "$config_path"
-    std::log::info "$(printf 'Config removed: %q' "$config_path")"
-  else
-    std::log::warn "$(printf 'Config not found: %q' "$config_path")"
-  fi
-}
-
-purge_self()
-{
-  uninstall_self
-  remove_config
 }
 
 write_new_file()
@@ -1126,7 +457,7 @@ generate_config()
   local config_path
 
   require_install_cmd
-  config_path="$(get_config_path)"
+  config_path="$(std::xdg::config_file run)"
   ensure_owned_directory "Config" "$(dirname -- "$config_path")"
   write_new_file "Config" "$config_path" $'schema = 1\n\n[core]\nlog = true\non_error = "continue"\n'
 }
@@ -1138,11 +469,6 @@ init_project_config()
   path="$(pwd -P)/$CONFIG_NAME"
   write_new_file "Project config" "$path" "$(
     cat << 'TEMPLATE'
-# run.toml: see `man run`
-# NAME = "value" sets a default environment variable for every command.
-# [name] is a target: its default key is the default command, and every other
-# key is another command, run as name.key. default = ["a", "a.b"] runs targets
-# in parallel.
 
 GREETING = "Hello"
 
@@ -1166,7 +492,7 @@ directory upward). A TARGET is NAME for the default command of a block or
 NAME.KEY for one of its other commands. ARGS are appended to the command.
 Several targets, or a target whose command is a [list], run in parallel.
 Without a TARGET, the variables and targets of $CONFIG_NAME are listed.
-Logs: ${XDG_STATE_HOME:-$HOME/.local/state}/run
+Logs: ${XDG_STATE_HOME:-$HOME/.local/state}/easyutils/run
 
 $CONFIG_NAME:
   NAME = "value"                    default environment variable
@@ -1182,38 +508,19 @@ Options:
   -f, --file FILE         Use FILE instead of searching for $CONFIG_NAME
   -s, --set NAME=VALUE    Override a variable (repeatable)
       --init              Create a starter $CONFIG_NAME in the current directory
-      --disable-log       Disable file logging
+      --no-log            Disable file logging (alias: --disable-log)
+      --no-color          Disable colored output
       --trust             Trust the project file without asking, then run it
   -c, --gen-config        Generate a default config file
-      --install-completions MODE
-                          Install/update completions for bash, fish, zsh, nu, all, or detect
-  -i, --install           Install binary, man page, and detected completions
-  -r, --reinstall         Reinstall binary, man page, and selected completions
-  -u, --update            Update changed binary, man page, and selected completions
-  -x, --uninstall         Remove binary, man page, and completions
-  -p, --purge             Remove binary, man page, completions, and config
+      --self-update       Update easyutils to the latest release
+      --self-uninstall    Remove easyutils (keeps configuration, trust and logs)
+      --self-purge        Remove easyutils and its configuration, trust and logs
+  -V, --version           Print the version
   -h, --help              Show this help message
+
+Exit status: 0 success, 1 a target failed or the project is not trusted,
+2 usage error, 78 config error, 130 interrupted by SIGINT, 143 terminated by SIGTERM.
 EOF
-}
-
-show_help()
-{
-  local man_path source_path data_home
-
-  source_path="$(get_man_source_path)"
-  if command -v man > /dev/null 2>&1 && [[ -n $source_path && -f $source_path ]] && man -l -- "$source_path"; then
-    return 0
-  fi
-  if command -v man > /dev/null 2>&1 && [[ ${HOME:-} == /* ]]; then
-    data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
-    if [[ $data_home == /* && $data_home != *"/../"* && $data_home != */.. ]]; then
-      man_path="$data_home/man/man1/run.1"
-      if [[ -f $man_path ]] && man -l -- "$man_path"; then
-        return 0
-      fi
-    fi
-  fi
-  usage
 }
 
 set_action()
@@ -1229,7 +536,7 @@ preload_config()
 {
   local config_path w value
 
-  config_path="$(get_config_path)"
+  config_path="$(std::xdg::config_file run)"
   [[ -e $config_path ]] || return 0
   [[ -r $config_path && ! -L $config_path && -f $config_path && -O $config_path ]] || return 0
   ! is_group_or_other_writable "$config_path" || return 0
@@ -1242,14 +549,6 @@ preload_config()
     if [[ $value == true ]]; then DISABLE_LOG=0; else DISABLE_LOG=1; fi
   fi
   std::config::get RUN_ON_ERROR core.on_error
-}
-
-trim()
-{
-  local s="$1"
-  s="${s#"${s%%[![:space:]]*}"}"
-  s="${s%"${s##*[![:space:]]}"}"
-  printf '%s' "$s"
 }
 
 find_project_config()
@@ -1680,7 +979,7 @@ run_parallel()
 
 get_trust_store_path()
 {
-  printf '%s\n' "$(get_xdg_state_home)/run/trusted"
+  printf '%s\n' "$(std::xdg::state_dir run)/trusted"
 }
 
 # A project file runs its commands only after the user has trusted this exact
@@ -1810,22 +1109,20 @@ parse_args()
         [[ ${1#*=} == *=* && ${1#*=} =~ ^[A-Z_][A-Z0-9_]*= ]] || std::cli::usage_die "Invalid --set value (expected NAME=VALUE): ${1#*=}"
         SET_VARS+=("${1#*=}")
         ;;
-      --disable-log)
+      --no-color)
+        NO_COLOR=1
+        # shellcheck disable=SC2034 # read by std::term::init_color
+        STD_COLOR_MODE=never
+        ;;
+      --no-log | --disable-log)
         DISABLE_LOG=1
         DISABLE_LOG_FROM_CLI=1
         ;;
       -c | --gen-config) set_action gen-config ;;
-      --install-completions=*) set_install_completions "${1#*=}" ;;
-      --install-completions)
-        shift
-        [[ $# -gt 0 ]] || std::cli::usage_die "Missing value for --install-completions."
-        set_install_completions "$1"
-        ;;
-      -i | --install) set_action install ;;
-      -r | --reinstall) set_action reinstall ;;
-      -u | --update) set_action update ;;
-      -x | --uninstall) set_action uninstall ;;
-      -p | --purge) set_action purge ;;
+      --self-update) set_action self-update ;;
+      --self-uninstall) set_action self-uninstall ;;
+      --self-purge) set_action self-purge ;;
+      -V | --version) set_action version ;;
       -h | --help) set_action help ;;
       --)
         shift
@@ -1849,22 +1146,27 @@ main()
 {
   local status=0
 
-  init_colors
-  std::term::init_color
   RUN_COMMAND="$(format_command "$0" "$@")"
   parse_args "$@"
-  if [[ -z $ACTION && ${#REQUESTED[@]} -eq 0 && $INSTALL_COMPLETIONS_FROM_CLI -eq 0 ]]; then
+  init_colors
+  std::term::init_color
+  if [[ -z $ACTION && ${#REQUESTED[@]} -eq 0 ]]; then
     ACTION="list"
   fi
   case "$ACTION" in
-    help | targets | list | init | install | reinstall | update | uninstall | purge | gen-config) DISABLE_LOG=1 ;;
-    "")
-      if [[ $INSTALL_COMPLETIONS_FROM_CLI -eq 1 ]]; then
-        DISABLE_LOG=1
-      else
-        preload_config
-      fi
+    help)
+      usage
+      exit 0
       ;;
+    version)
+      std::version::print
+      exit 0
+      ;;
+    self-update | self-uninstall | self-purge) std::self::run "${ACTION#self-}" ;;
+  esac
+  ((STD_DRY_RUN)) || std::xdg::migrate_legacy run
+  case "$ACTION" in
+    targets | list | init | gen-config) DISABLE_LOG=1 ;;
     *) preload_config ;;
   esac
   init_logging || true
@@ -1874,32 +1176,9 @@ main()
   trap 'exit 143' TERM
   trap 'on_err "$?" "${LINENO}" "${BASH_COMMAND}"' ERR
 
-  if [[ $ACTION == "help" ]]; then
-    show_help
-    exit $?
-  fi
-
-  if [[ -z $ACTION && $INSTALL_COMPLETIONS_FROM_CLI -eq 1 ]]; then
-    validate_install_bases
-    if [[ ${#REQUESTED[@]} -gt 0 ]]; then
-      std::cli::usage_die "Unexpected operand for --install-completions: ${REQUESTED[0]}"
-    fi
-    require_install_cmd
-    install_completions install
-    exit 0
-  fi
-
   case "$ACTION" in
-    install | reinstall | update | uninstall | purge | gen-config)
-      validate_install_bases
-      case "$ACTION" in
-        install) install_self ;;
-        reinstall) reinstall_self ;;
-        update) update_self ;;
-        uninstall) uninstall_self ;;
-        purge) purge_self ;;
-        gen-config) generate_config ;;
-      esac
+    gen-config)
+      generate_config
       exit 0
       ;;
     init)

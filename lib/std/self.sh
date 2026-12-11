@@ -6,33 +6,35 @@
 # shellcheck disable=SC2034
 [[ ${_STD_SELF_LOADED-} == 1 ]] && return 0
 _STD_SELF_LOADED=1
-std::core::import fs log cli
+std::core::import log cli
 
-std::self::install()
+std::self::root()
 {
-  local script=$1 bin=$2 libsrc=$3 libdst=$4 f
-  shift 4
-  if ((STD_DRY_RUN)); then
-    std::log::dry "install $script -> $bin"
-    std::log::dry "install library from $libsrc -> $libdst"
-    return 0
-  fi
-  std::fs::install_file "$script" "$bin" 755
-  mkdir -p -- "$libdst" || std::cli::die "cannot create $libdst"
-  for f in "$@"; do
-    std::fs::install_file "$libsrc/$f.sh" "$libdst/$f.sh" 644
-  done
-  std::log::ok "installed $bin"
+  printf '%s\n' "${EASYUTILS_LIB%/lib}"
 }
 
-std::self::uninstall()
+std::self::run()
 {
-  local bin=$1 libdst=$2
-  if ((STD_DRY_RUN)); then
-    std::log::dry "remove $bin and $libdst"
-    return 0
+  local action=$1 root base prefix installer
+  shift
+  case $action in
+    update | uninstall | purge) ;;
+    *) std::cli::usage_die "unknown self action: $action" ;;
+  esac
+  root=$(std::self::root)
+  case $root in
+    /nix/store/*) std::cli::die "easyutils is managed by Nix; change it through your Nix configuration" ;;
+  esac
+  if [[ -e $root/.git ]]; then
+    std::cli::die "running from a checkout ($root); use git pull, or install it with install.sh"
   fi
-  rm -f -- "$bin"
-  rm -rf -- "$libdst"
-  std::log::ok "uninstalled $bin"
+  [[ $root == */share/easyutils/versions/* ]] \
+    || std::cli::die "cannot find the easyutils installation for $root"
+  base=${root%/versions/*}
+  prefix=${base%/share/easyutils}
+  installer=$base/current/install.sh
+  [[ -f $installer && ! -L $installer ]] || std::cli::die "installer not found: $installer"
+  local args=("$action" --prefix "$prefix")
+  ((STD_DRY_RUN)) && args+=(--dry-run)
+  exec bash -- "$installer" "${args[@]}" "$@"
 }

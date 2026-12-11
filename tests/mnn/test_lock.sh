@@ -8,11 +8,11 @@ MNN=$ROOT/bin/mnn
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/mnnlock.XXXXXX")
 trap 'rm -rf -- "$WORK"' EXIT
 export HOME=$WORK/home XDG_CONFIG_HOME=$WORK/cfg XDG_STATE_HOME=$WORK/state
-mkdir -p -- "$HOME" "$WORK/bin" "$XDG_STATE_HOME/mnn"
+mkdir -p -- "$HOME" "$WORK/bin" "$XDG_STATE_HOME/easyutils/mnn"
 export PATH=$WORK/bin:$PATH
 printf '#!/bin/sh\necho ok\n' > "$WORK/bin/uv"
 chmod 755 "$WORK/bin/uv"
-LOCK=$XDG_STATE_HOME/mnn/mnn.lock
+LOCK=$XDG_STATE_HOME/easyutils/mnn/mnn.lock
 
 bash -c '
   exec 9>> "$1"

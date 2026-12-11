@@ -31,20 +31,3 @@ _std_proc_on_signal()
   kill -s "$sig" "$$"
   exit "$status"
 }
-
-std::proc::install_traps()
-{
-  trap std::proc::cleanup EXIT
-  trap '_std_proc_on_signal INT' INT
-  trap '_std_proc_on_signal TERM' TERM
-  trap '_std_proc_on_signal HUP' HUP
-}
-
-std::proc::act()
-{
-  if ((STD_DRY_RUN)); then
-    std::log::dry "$*"
-    return 0
-  fi
-  "$@"
-}

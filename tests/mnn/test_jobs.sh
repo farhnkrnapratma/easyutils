@@ -9,7 +9,7 @@ MNN=$ROOT/bin/mnn
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/mnnjobs.XXXXXX")
 trap 'rm -rf -- "$WORK"' EXIT
 export HOME=$WORK/home XDG_CONFIG_HOME=$WORK/cfg XDG_DATA_HOME=$WORK/data XDG_STATE_HOME=$WORK/state
-mkdir -p -- "$HOME" "$WORK/bin" "$WORK/cfg/mnn"
+mkdir -p -- "$HOME" "$WORK/bin" "$WORK/cfg/easyutils"
 export PATH=$WORK/bin:$PATH
 export NOTIFY_BACKEND=dbus
 
@@ -27,7 +27,7 @@ git clone -q "$WORK/remote.git" "$WORK/other" 2> /dev/null
 (cd "$WORK/other" && git config user.email t@t && git config user.name t && echo b > g && git add g && git commit -qm two && git push -q origin HEAD:main) 2> /dev/null
 (cd "$WORK/work" && git fetch -q origin)
 
-cat > "$WORK/cfg/mnn/config.toml" << TOML
+cat > "$WORK/cfg/easyutils/mnn.toml" << TOML
 schema = 1
 
 [schedule]
@@ -65,7 +65,7 @@ delete = true
 dates = "*-*-15 04:30"
 TOML
 
-cp "$WORK/cfg/mnn/config.toml" "$WORK/valid.toml"
+cp "$WORK/cfg/easyutils/mnn.toml" "$WORK/valid.toml"
 run()
 {
   bash "$MNN" "$@" > "$WORK/out" 2>&1
@@ -139,7 +139,7 @@ git clone -q "$WORK/remote.git" "$WORK/div" 2> /dev/null
 (cd "$WORK/div" && echo local > local.txt && git add local.txt && git commit -qm local) 2> /dev/null
 div_head=$(git -C "$WORK/div" rev-parse HEAD)
 (cd "$WORK/other" && git pull -q --ff-only origin main && echo remote > remote.txt && git add remote.txt && git commit -qm remote && git push -q origin HEAD:main) 2> /dev/null
-cat >> "$WORK/cfg/mnn/config.toml" << TOML
+cat >> "$WORK/cfg/easyutils/mnn.toml" << TOML
 
 [[job]]
 name = "diverged"
@@ -172,7 +172,7 @@ run notify test -n
 assert_eq 0 "$?" "notify test dry run succeeds"
 assert_contains "dbus" "$(cat "$WORK/out")dbus" "notify test plans a command"
 
-printf 'schema = 1\n[[job]]\nname = "Bad Name"\nkind = "mnn"\n' > "$WORK/cfg/mnn/config.toml"
+printf 'schema = 1\n[[job]]\nname = "Bad Name"\nkind = "mnn"\n' > "$WORK/cfg/easyutils/mnn.toml"
 run schedule render
 assert_eq 1 "$?" "job name with uppercase is rejected"
 
@@ -201,7 +201,7 @@ chmod 755 "$WORK/bin/cargo"
 WORK_CALLS=$WORK/cargo.calls
 export WORK_CALLS
 sed -i "s|WORK_CALLS|$WORK_CALLS|" "$WORK/bin/cargo" 2> /dev/null || true
-printf 'schema = 1\n' > "$WORK/cfg/mnn/config.toml"
+printf 'schema = 1\n' > "$WORK/cfg/easyutils/mnn.toml"
 run -n cargo
 assert_false "cargo does not rebuild every crate without cargo-update" grep -q "install --locked" "$WORK/out"
 if command -v cargo-install-update > /dev/null 2>&1; then
@@ -214,7 +214,7 @@ chmod 755 "$WORK/bin/cargo-install-update"
 run -n cargo
 assert_contains "install-update -a" "$(cat "$WORK/out")" "with cargo-update, cargo plans one incremental update"
 
-cp "$WORK/valid.toml" "$WORK/cfg/mnn/config.toml"
+cp "$WORK/valid.toml" "$WORK/cfg/easyutils/mnn.toml"
 run schedule render --backend schtasks
 assert_contains "schtasks /Create" "$(cat "$WORK/out")" "schtasks command is rendered"
 assert_contains "/SC WEEKLY /D MON,THU /ST 03:00" "$(cat "$WORK/out")" "weekly schtasks trigger"
@@ -255,7 +255,7 @@ assert_contains "command = " "$(cat "$XDG_CONFIG_HOME/dinit.d/mnn-updates")" "di
 assert_contains "type = process" "$(cat "$XDG_CONFIG_HOME/dinit.d/mnn-updates")" "dinit service is a process"
 
 mkdir -p "$WORK/stage"
-cp "$WORK/valid.toml" "$WORK/cfg/mnn/config.toml"
+cp "$WORK/valid.toml" "$WORK/cfg/easyutils/mnn.toml"
 run schedule install --level system --backend systemd --root "$WORK/stage"
 assert_eq 0 "$?" "system-level systemd units can be staged under --root"
 assert_contains "User=" "$(cat "$WORK/stage/etc/systemd/system/mnn.service")" "staged service runs as a named user"
@@ -274,10 +274,10 @@ run -n flatpak
 assert_contains "flatpak update --user" "$(cat "$WORK/out")" "user flatpak step is limited to the user installation"
 rm -rf -- "$WORK/state"
 run --run-job updates -n --disable-log
-assert_false "run-job dry run writes no job state" test -e "$XDG_STATE_HOME/mnn/jobs/updates.state"
+assert_false "run-job dry run writes no job state" test -e "$XDG_STATE_HOME/easyutils/mnn/jobs/updates.state"
 run --run-job updates --disable-log
 assert_contains "Summary:" "$(cat "$WORK/out")" "run-job prints a summary line"
-assert_true "run-job writes its state after a real run" test -e "$XDG_STATE_HOME/mnn/jobs/updates.state"
+assert_true "run-job writes its state after a real run" test -e "$XDG_STATE_HOME/easyutils/mnn/jobs/updates.state"
 run schedule render --backend systemd --level user
 assert_contains "Environment=\"PATH=" "$(cat "$WORK/out")" "service units carry an explicit PATH"
 assert_contains "$WORK/bin" "$(cat "$WORK/out")" "service PATH includes the user's command directories"
@@ -312,7 +312,7 @@ BASH
 ROOT=$ROOT OUT="$WORK/scheduler-runs" bash "$WORK/scheduler-all-test.sh"
 assert_eq 0 "$?" "unified scheduler runs all enabled jobs and stops cleanly"
 
-cat > "$WORK/cfg/mnn/config.toml" << TOML
+cat > "$WORK/cfg/easyutils/mnn.toml" << TOML
 schema = 1
 
 [[job]]
@@ -335,10 +335,10 @@ assert_eq 130 "$?" "unified scheduler stops after SIGTERM"
 
 printf '#!/bin/sh\necho "brew $*" >> "%s/calls.log"\n' "$WORK" > "$WORK/bin/brew"
 chmod 755 "$WORK/bin/brew"
-printf 'schema = 1\n[[job]]\nname = "brewjob"\nkind = "mnn"\ntargets = ["brew"]\ndates = "daily"\n' > "$WORK/cfg/mnn/config.toml"
+printf 'schema = 1\n[[job]]\nname = "brewjob"\nkind = "mnn"\ntargets = ["brew"]\ndates = "daily"\n' > "$WORK/cfg/easyutils/mnn.toml"
 run --run-job brewjob -n --disable-log
 assert_eq 0 "$?" "a job with an environment-prefixed step does not crash"
-cp "$WORK/valid.toml" "$WORK/cfg/mnn/config.toml"
+cp "$WORK/valid.toml" "$WORK/cfg/easyutils/mnn.toml"
 assert_contains "HOMEBREW_NO_AUTO_UPDATE" "$(cat "$WORK/out")" "brew step runs through env in scheduled mode"
 
 test_finish

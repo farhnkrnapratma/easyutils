@@ -5,14 +5,15 @@ export extern "rnm" [
   --rollback: string
   --history
   --force
+  --no-log
   --disable-log
+  --color: string
+  --no-color
   --config: path
   --gen-config(-c)
-  --install(-i)
-  --reinstall(-r)
-  --update(-u)
-  --uninstall(-x)
-  --purge(-p)
+  --self-update
+  --self-uninstall
+  --self-purge
   --version(-V)
   --help(-h)
   --kebab-case

@@ -83,27 +83,6 @@ _sched_day_index()
   return 1
 }
 
-mnn::schedule::systemd_calendar()
-{
-  local expr=$1 d i
-  local -a names=()
-  mnn::schedule::parse_dates "$expr" || return 1
-  case $_SCH_KIND in
-    hourly | daily | weekly | monthly | yearly) _SCH_CAL=$_SCH_KIND ;;
-    daily-at) printf -v _SCH_CAL '*-*-* %02d:%02d:00' "$_SCH_H" "$_SCH_M" ;;
-    monthly-at) printf -v _SCH_CAL '*-*-%02d %02d:%02d:00' "$_SCH_DOM" "$_SCH_H" "$_SCH_M" ;;
-    weekly-at)
-      for d in "${_SCH_DOW[@]}"; do
-        names+=("${_SCH_DAYS[d]}")
-      done
-      i=$(
-        IFS=,
-        printf '%s' "${names[*]}"
-      )
-      printf -v _SCH_CAL '%s *-*-* %02d:%02d:00' "$i" "$_SCH_H" "$_SCH_M"
-      ;;
-  esac
-}
 mnn::schedule::cron_fields()
 {
   local expr=$1 d list=''
@@ -195,11 +174,6 @@ mnn::schedule::next_due()
     *) return 1 ;;
   esac
 }
-mnn::schedule::state_dir()
-{
-  printf '%s' "$1/jobs"
-}
-
 mnn::schedule::write_state()
 {
   local file=$1 key

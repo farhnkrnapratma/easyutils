@@ -189,8 +189,12 @@ Commands run in the directory that holds
 .BR -s ", " --set " " NAME=VALUE
 Override a variable for this run. May be given more than once.
 .TP
-.B --disable-log
+.BR --no-log ", " --disable-log
 Disable file logging.
+.TP
+.B --no-color
+Disable colored output, like setting
+.BR NO_COLOR .
 .TP
 .B --trust
 Trust the project file without asking, then run its commands. Without this
@@ -202,7 +206,7 @@ asks before it runs them. Without a terminal,
 refuses such a file unless
 .B --trust
 is given. Trust is kept in
-.I ~/.local/state/run/trusted
+.I ~/.local/state/easyutils/run/trusted
 as a hash of the file content and its path, so editing the file asks again.
 Dry runs and listings never ask.
 .SS Project
@@ -227,98 +231,28 @@ Create a starter
 in the current directory. An existing file is left unchanged.
 .SS Maintenance
 .TP
-.BR --install-completions " " MODE
-Install or update completions for
-.BR bash ,
-.BR fish ,
-.BR zsh ,
-.BR nu ,
-.BR all ,
-or
-.BR detect .
-The default is
-.BR detect ,
-which installs completions only for shells whose binaries are detected on the
-system. Explicit shell modes and
-.B all
-install the requested completion files even if the shell binary is not present.
-When used without another maintenance action, this option installs only the
-selected completion files.
-.TP
-.BR -i ", " --install
-Install the binary, man page, and selected shell completions, and generate the
-configuration file. Existing files are left unchanged.
-.TP
-.BR -r ", " --reinstall
-Replace the installed binary, man page, and selected shell completions with the
-current files.
-.TP
-.BR -u ", " --update
-Update the installed binary, man page, and selected shell completions only when
-the source and destination differ. The comparison uses
-.B cmp
-before writing, so unchanged files are skipped without copying.
-.PP
-.RS
-Run from a checkout, for example
-.IR scripts/run/run.sh ,
-the options
-.BR --install ,
-.BR --reinstall ,
-and
-.B --update
-record the checkout's absolute path in
-.IR ~/.local/share/run/source .
-The installed
-.B run
-then reads that file, so
-.B "run --update"
-and
-.B "run --reinstall"
-copy the current files from the checkout without running the checkout's script.
-The checkout must be owned by the current user and not writable by group or
-others, and must still contain
-.I run.sh
-and
-.IR man/run.1 .
-When no checkout is known,
-.B --update
-and
-.B --reinstall
-stop with an error instead of comparing the installed copy with itself.
-.B --uninstall
-and
-.B --purge
-remove the record.
-.RE
-.TP
-.BR -x ", " --uninstall
-Remove the installed binary, man page, and all known shell completions.
-.TP
-.BR -p ", " --purge
-Remove the installed binary, man page, all known shell completions, and
-configuration file.
-.TP
 .BR -c ", " --gen-config
 Generate a default configuration file and exit.
+.TP
+.B --self-update
+Update easyutils to the latest release through its installer.
+.TP
+.B --self-uninstall
+Remove easyutils. Configuration, trust and logs are kept.
+.TP
+.B --self-purge
+Remove easyutils together with its configuration, trust and logs.
 .SS Help
 .TP
+.BR -V ", " --version
+Print the version.
+.TP
 .BR -h ", " --help
-Show this manual page.
-.SH INSTALL PATHS
-.TP
-.B Binary
-.I ~/.local/bin/run
-.TP
-.B Man page
-.I ~/.local/share/man/man1/run.1
-.TP
-.B Source record
-.I ~/.local/share/run/source
+Show a summary of the options.
 .SH CONFIGURATION
 The configuration file is stored at:
 .PP
-.I ~/.config/run/config.toml
+.I ~/.config/easyutils/run.toml
 .PP
 The file is TOML 1.1 and uses the same schema as mnn and rnm. Settings:
 .TP
@@ -349,19 +283,18 @@ Comments start with
 .BR # .
 A configuration file with an unknown key or an invalid value exits with status 78
 when a target runs.
-.BR \-\-install ,
-.BR \-\-uninstall ,
-.BR \-\-purge ,
 .BR \-\-gen\-config ,
-and
+.BR \-\-version ,
 .B \-\-help
-do not read it, so a broken file never blocks removing run.
+and the
+.B \-\-self\-*
+options do not read it, so a broken file never blocks removing easyutils.
 A log directory that cannot be used is reported as a warning, and the run
 continues without a log.
 .SH LOGS
 Each run that executes or installs something appends a header, the commands it
 ran, and the exit status to
-.IR ~/.local/state/run/run-YYYYMMDD.log .
+.IR ~/.local/state/easyutils/run/run-YYYYMMDD.log .
 Command output is not logged.
 .BR --list ,
 .B --targets
@@ -369,28 +302,15 @@ and
 .B --help
 do not write logs.
 .SH COMPLETIONS
-Shell completions are installed to:
-.TP
-.I ~/.local/share/bash-completion/completions/run
-.TP
-.I ~/.local/share/fish/vendor_completions.d/run.fish
-.TP
-.I ~/.local/share/zsh/site-functions/_run
-.TP
-.I ~/.config/nushell/completions/run.nu
-.PP
-Target names and their commands are read from the nearest
+The easyutils installer links completions for bash, zsh and fish, and prints how
+to load the Nushell one. Target names and their commands are read from the
+nearest
 .B run.toml
 (or the file given with
 .BR --file )
 through
 .BR "run --targets" ,
 so completions always match the current project.
-.PP
-Bash, fish, and zsh paths respect
-.BR XDG_DATA_HOME .
-Nushell completions respect
-.BR XDG_CONFIG_HOME .
 .SH REQUIREMENTS
 .B run
 requires
@@ -402,36 +322,17 @@ another shell, or bash in POSIX mode.
 .SH ENVIRONMENT
 .TP
 .B XDG_CONFIG_HOME
-Base directory for configuration and Nushell completion installation (defaults
-to
+Base directory for the configuration (defaults to
 .IR ~/.config ).
 Must be absolute when set.
 .TP
-.B XDG_DATA_HOME
-Base directory for man page and bash, fish, and zsh completion installation
-(defaults to
-.IR ~/.local/share ).
-Must be absolute when set.
-.TP
 .B XDG_STATE_HOME
-Base directory for logs (defaults to
+Base directory for logs and trust (defaults to
 .IR ~/.local/state ).
 Must be absolute when set.
 .TP
 .B NO_COLOR
 Disable colored output when set.
-.TP
-.B RUN_SOURCE_DIR
-Optional absolute path to the source tree containing
-.IR man/
-and
-.IR completions/
-when running maintenance from an installed binary without an adjacent bundle.
-It takes precedence over the checkout recorded in
-.IR ~/.local/share/run/source ,
-and its
-.I run.sh
-is also used as the binary to install.
 .SH EXIT STATUS
 The exit status of the command when one command runs; the first non-zero exit
 status when several run;
@@ -476,9 +377,5 @@ run --list
 .RE
 .PP
 .RS
-run --install
-.RE
-.PP
-.RS
-run --update --install-completions=all
+run --self-update
 .RE

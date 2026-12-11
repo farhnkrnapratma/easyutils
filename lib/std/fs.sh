@@ -47,24 +47,3 @@ std::fs::ensure_private_dir()
   fi
   (umask 077 && mkdir -p -- "$dir") || std::cli::die "cannot create directory: $dir"
 }
-
-std::fs::install_file()
-{
-  local src=$1 dest=$2 mode=$3 dir tmp
-  dir=${dest%/*}
-  if ((STD_DRY_RUN)); then
-    if [[ -f $dest ]] && cmp -s -- "$src" "$dest"; then
-      return 0
-    fi
-    std::log::dry "install $src -> $dest (mode $mode)"
-    return 0
-  fi
-  if [[ -L $dest ]]; then
-    std::cli::die "refusing to overwrite symlink: $dest"
-  fi
-  mkdir -p -- "$dir" || std::cli::die "cannot create directory: $dir"
-  std::fs::mktemp "$dir" || std::cli::die "cannot create temporary file in $dir"
-  tmp=$_STD_TMP_OUT
-  install -m "$mode" -- "$src" "$tmp" || std::cli::die "cannot write $tmp"
-  mv -f -- "$tmp" "$dest" || std::cli::die "cannot install $dest"
-}

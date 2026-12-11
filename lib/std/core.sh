@@ -10,6 +10,7 @@ _STD_CORE_LOADED=1
 STD_LIB=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 STD_TOOL=${STD_TOOL:-tool}
 STD_DRY_RUN=${STD_DRY_RUN:-0}
+STD_USER_LOCALE=${STD_USER_LOCALE-${LC_ALL:-${LC_CTYPE:-${LANG:-}}}}
 declare -gA _STD_IMPORTED=([core]=1)
 
 std::core::import()

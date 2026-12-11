@@ -24,14 +24,14 @@ export extern "mnn" [
   --jobs(-j): int
   --config: path
   --color: string@"nu-complete mnn colors"
+  --no-log
   --disable-log
+  --no-color
   --list-targets
   --gen-config(-c)
-  --install(-i)
-  --reinstall(-r)
-  --update(-u)
-  --uninstall(-x)
-  --purge(-p)
+  --self-update
+  --self-uninstall
+  --self-purge
   --version(-V)
   --help(-h)
   --run-job: string

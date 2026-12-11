@@ -43,7 +43,7 @@ assert_eq 0 "$?" "dry run succeeds"
 assert_eq "$before" "$(snapshot)" "dry run changes nothing"
 assert_contains "my-photo-2024.jpg" "$out" "dry run plans the photo rename"
 assert_contains "a-b-1.txt" "$out" "colliding name gets a numeric suffix in the plan"
-assert_false "dry run writes no journal" test -d "$XDG_STATE_HOME/rnm/journal"
+assert_false "dry run writes no journal" test -d "$XDG_STATE_HOME/easyutils/rnm/journal"
 
 out=$(bash "$RNM" "$T" 2>&1)
 assert_eq 0 "$?" "real run succeeds"
@@ -57,8 +57,8 @@ assert_true "tar.gz extension lowercased" test -f "$T/archive.tar.gz"
 assert_true "hidden entries untouched" test -f "$T/.hidden File.md"
 assert_true "excluded .git untouched" test -f "$T/.git/Config Stuff"
 assert_true "excluded LICENSE untouched" test -f "$T/LICENSE MIT"
-assert_eq 1 "$(find "$XDG_STATE_HOME/rnm/journal" -name '*.jnl' | wc -l)" "one journal written"
-journal=$(find "$XDG_STATE_HOME/rnm/journal" -name '*.jnl')
+assert_eq 1 "$(find "$XDG_STATE_HOME/easyutils/rnm/journal" -name '*.jnl' | wc -l)" "one journal written"
+journal=$(find "$XDG_STATE_HOME/easyutils/rnm/journal" -name '*.jnl')
 assert_contains "E" "$(tail -1 "$journal")" "journal ends with a footer"
 
 after_run=$(snapshot)
@@ -76,7 +76,7 @@ assert_eq 0 "$?" "second rollback is a no-op"
 build_tree
 before=$(snapshot)
 bash "$RNM" "$T" > /dev/null 2>&1
-mapfile -t jn < <(find "$XDG_STATE_HOME/rnm/journal" -name '*.jnl' 2> /dev/null | LC_ALL=C sort)
+mapfile -t jn < <(find "$XDG_STATE_HOME/easyutils/rnm/journal" -name '*.jnl' 2> /dev/null | LC_ALL=C sort)
 if ((${#jn[@]} >= 1)); then
   j=${jn[${#jn[@]} - 1]}
   cp -- "$j" "$WORK/full.jnl"
@@ -124,7 +124,7 @@ before_big=$(snapshot)
 bash "$RNM" "$T" > /dev/null 2>&1 &
 rnm_pid=$!
 for ((tries = 0; tries < 400; tries++)); do
-  jf=$(find "$XDG_STATE_HOME/rnm/journal" -name '*.jnl' -newer "$WORK/tree" 2> /dev/null | sort | tail -1)
+  jf=$(find "$XDG_STATE_HOME/easyutils/rnm/journal" -name '*.jnl' -newer "$WORK/tree" 2> /dev/null | sort | tail -1)
   done_lines=0
   if [[ -n $jf ]]; then
     done_lines=$(grep -c '^D' "$jf" 2> /dev/null)

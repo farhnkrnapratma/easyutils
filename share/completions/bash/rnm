@@ -5,7 +5,7 @@ _rnm()
   COMPREPLY=()
   cur="${COMP_WORDS[COMP_CWORD]}"
   prev="${COMP_WORDS[COMP_CWORD - 1]}"
-  opts="-n --dry-run --rollback --history --force --disable-log --config -c --gen-config -i --install -r --reinstall -u --update -x --uninstall -p --purge -V --version -h --help --kebab-case --snake-case --camel-case --pascal-case --screaming-snake-case"
+  opts="-n --dry-run --rollback --history --force --no-log --disable-log --color --no-color --config -c --gen-config --self-update --self-uninstall --self-purge -V --version -h --help --kebab-case --snake-case --camel-case --pascal-case --screaming-snake-case"
 
   case $prev in
     --config | -f) mapfile -t COMPREPLY < <(compgen -f -- "$cur") ; return 0 ;;

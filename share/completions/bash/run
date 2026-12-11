@@ -19,12 +19,11 @@ _run_targets()
 
 _run()
 {
-  local cur prev opts completion_modes word i seen_target=0
+  local cur prev opts word i seen_target=0
   COMPREPLY=()
   cur="${COMP_WORDS[COMP_CWORD]}"
   prev="${COMP_WORDS[COMP_CWORD - 1]}"
-  opts="--dry-run -n --list -l --targets --file -f --set -s --init --disable-log --trust --gen-config -c --install-completions --install -i --reinstall -r --update -u --uninstall -x --purge -p --help -h --"
-  completion_modes="bash fish zsh nu all detect"
+  opts="--dry-run -n --list -l --targets --file -f --set -s --init --no-log --disable-log --no-color --trust --gen-config -c --self-update --self-uninstall --self-purge --version -V --help -h --"
 
   case $prev in
     -f | --file)
@@ -34,22 +33,12 @@ _run()
     -s | --set)
       return 0
       ;;
-    --install-completions)
-      mapfile -t COMPREPLY < <(compgen -W "$completion_modes" -- "$cur")
-      return 0
-      ;;
   esac
-
-  if [[ $cur == --install-completions=* ]]; then
-    mapfile -t COMPREPLY < <(compgen -W "$completion_modes" -- "${cur#*=}")
-    COMPREPLY=("${COMPREPLY[@]/#/--install-completions=}")
-    return 0
-  fi
 
   for ((i = 1; i < COMP_CWORD; i++)); do
     word=${COMP_WORDS[i]}
     case $word in
-      -f | --file | -s | --set | --install-completions) i=$((i + 1)) ;;
+      -f | --file | -s | --set) i=$((i + 1)) ;;
       --) ;;
       -*) ;;
       *)

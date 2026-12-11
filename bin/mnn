@@ -50,28 +50,21 @@ EASYUTILS_LIB=$(_eu_lib) || {
 }
 # shellcheck source=../lib/std/core.sh
 source -- "$EASYUTILS_LIB/std/core.sh"
-std::core::import term log cli fs proc lock xdg self toml config notify mnn/targets mnn/schedule mnn/backends mnn/sync mnn/jobs
+std::core::import term log cli fs proc lock xdg self version toml config notify mnn/targets mnn/schedule mnn/backends mnn/sync mnn/jobs
 SCRIPT_PATH=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/${BASH_SOURCE[0]##*/}
 exec 8<&0
-MNN_USER_LOCALE=${LC_ALL:-${LC_CTYPE:-${LANG:-}}}
+MNN_USER_LOCALE=$STD_USER_LOCALE
 export LC_ALL=C
 
-MNN_VERSION=2.0.0
-if [[ $(id -u) == 0 ]]; then
-  printf 'mnn: refusing to run as root\n' >&2
-  exit 1
-fi
+std::cli::refuse_root
 
-XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}
-XDG_STATE_HOME=${XDG_STATE_HOME:-$HOME/.local/state}
-XDG_DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
-MNN_CONFIG=$XDG_CONFIG_HOME/mnn/config.toml
-MNN_STATE_DIR=$XDG_STATE_HOME/mnn
+XDG_CONFIG_HOME=$(std::xdg::config_home)
+XDG_STATE_HOME=$(std::xdg::state_home)
+XDG_DATA_HOME=$(std::xdg::data_home)
+MNN_CONFIG=$(std::xdg::config_file mnn)
+MNN_STATE_DIR=$(std::xdg::state_dir mnn)
 _MNN_SNAP_DIR=$MNN_STATE_DIR/snapshots/$(printf '%(%Y%m%d-%H%M%S)T' -1)-$$
 _MNN_SNAP_KEEP=20
-MNN_BIN_DIR=$HOME/.local/bin
-MNN_DATA_DIR=$XDG_DATA_HOME/archive-tools
-MNN_LIB_INSTALL=$MNN_DATA_DIR/lib
 
 ACTION=run
 MNN_STOP=0
@@ -189,17 +182,16 @@ Options:
   -q, --quiet          print only errors and the summary
   -P, --parallel       update user-level targets concurrently
   -j, --jobs N         concurrent jobs with --parallel (default 16)
-  -s, --skip NAME      leave out a target; repeat or separate names with commas
+      --skip NAME      leave out a target; repeat or separate names with commas
       --config FILE    read settings from FILE
       --color WHEN     auto, always or never
-      --disable-log    do not write log files
+      --no-color       same as --color never
+      --no-log         do not write log files (alias: --disable-log)
       --list-targets   list known targets and whether they are available
   -c, --gen-config     write a default config file (never overwrites)
-  -i, --install        install mnn and its library into ~/.local
-  -r, --reinstall      reinstall mnn
-  -u, --update         update the installed copy from this checkout
-  -x, --uninstall      remove the installed mnn
-  -p, --purge          uninstall and remove config and logs
+      --self-update    update easyutils to the latest release
+      --self-uninstall remove easyutils (keeps configuration and logs)
+      --self-purge     remove easyutils and its configuration and logs
   -V, --version        print the version
       --root DIR       stage system-level scheduler files under DIR/etc
   -h, --help           show this help
@@ -255,7 +247,7 @@ _mnn_parse_args()
           *) std::cli::usage_die "--color must be auto, always or never" ;;
         esac
         ;;
-      --disable-log)
+      --no-log | --disable-log)
         MNN_LOG_ENABLED=0
         CLI_LOG_SET=1
         ;;
@@ -290,20 +282,19 @@ _mnn_parse_args()
         esac
         ;;
       -c | --gen-config) _mnn_set_action gen-config ;;
-      -i | --install) _mnn_set_action install ;;
-      -r | --reinstall) _mnn_set_action reinstall ;;
-      -u | --update) _mnn_set_action update ;;
-      -x | --uninstall) _mnn_set_action uninstall ;;
-      -p | --purge) _mnn_set_action purge ;;
+      --self-update) _mnn_set_action self-update ;;
+      --self-uninstall) _mnn_set_action self-uninstall ;;
+      --self-purge) _mnn_set_action self-purge ;;
+      --no-color) STD_COLOR_MODE=never ;;
       -V | --version)
-        printf 'mnn %s\n' "$MNN_VERSION"
+        std::version::print
         exit 0
         ;;
       -h | --help)
         usage
         exit 0
         ;;
-      -s | --skip)
+      --skip)
         i=$((i + 1))
         [[ -n ${args[i]-} ]] || std::cli::usage_die "--skip needs a target name"
         IFS=, read -r -a parts <<< "${args[i]}"
@@ -917,19 +908,14 @@ _mnn_progress_begin()
   _MNN_ROW_STATE=()
   _MNN_ROW_TEXT=()
   _MNN_FRAMES=("|" "/" "-" "\\")
-  _MNN_SYM_OK=+
-  _MNN_SYM_ERR=x
-  _MNN_SYM_SKIP=-
-  case $MNN_USER_LOCALE in
-    *[Uu][Tt][Ff]-8* | *[Uu][Tt][Ff]8*)
-      if LC_ALL=$MNN_USER_LOCALE true 2> /dev/null; then
-        _MNN_FRAMES=("⠋" "⠙" "⠹" "⠸" "⠼" "⠴" "⠦" "⠧" "⠇" "⠏")
-        _MNN_SYM_OK="✓"
-        _MNN_SYM_ERR="×"
-        _MNN_UTF8=1
-      fi
-      ;;
-  esac
+  std::term::init_symbols
+  _MNN_SYM_OK=$STD_SYM_OK
+  _MNN_SYM_ERR=$STD_SYM_ERR
+  _MNN_SYM_SKIP=$STD_SYM_SKIP
+  _MNN_UTF8=$STD_UTF8
+  if ((STD_UTF8)); then
+    _MNN_FRAMES=("⠋" "⠙" "⠹" "⠸" "⠼" "⠴" "⠦" "⠧" "⠇" "⠏")
+  fi
   _MNN_SPIN_COLOR=''
   if [[ -n $STD_C_BLUE ]]; then
     _MNN_SPIN_COLOR=$'\e[1;94m'
@@ -1261,28 +1247,6 @@ CONFIG
   std::log::ok "wrote $MNN_CONFIG"
 }
 
-_mnn_install_self()
-{
-  std::self::install "$SCRIPT_PATH" "$MNN_BIN_DIR/mnn" "$MNN_LIB" "$MNN_LIB_INSTALL" tool toml config mnn-targets schedule schedule-backends notify sync mnn-jobs
-}
-
-_mnn_uninstall_self()
-{
-  std::self::uninstall "$MNN_BIN_DIR/mnn" "$MNN_LIB_INSTALL"
-}
-
-_mnn_purge()
-{
-  _mnn_uninstall_self
-  if ((STD_DRY_RUN)); then
-    std::log::dry "remove $MNN_CONFIG and $MNN_STATE_DIR"
-    return 0
-  fi
-  rm -f -- "$MNN_CONFIG"
-  rm -rf -- "$MNN_STATE_DIR"
-  std::log::ok "purged mnn configuration and logs"
-}
-
 _mnn_on_signal()
 {
   if ((MNN_STOP)); then
@@ -1304,19 +1268,11 @@ main()
       _mnn_gen_config
       return 0
       ;;
-    install | reinstall | update)
-      _mnn_install_self
-      return 0
-      ;;
-    uninstall)
-      _mnn_uninstall_self
-      return 0
-      ;;
-    purge)
-      _mnn_purge
-      return 0
+    self-update | self-uninstall | self-purge)
+      std::self::run "${ACTION#self-}"
       ;;
   esac
+  ((STD_DRY_RUN)) || std::xdg::migrate_legacy mnn
   _mnn_load_config
   _mnn_load_custom
   std::xdg::warn_legacy "$MNN_STATE_DIR" "$XDG_CONFIG_HOME/mnn"
@@ -1328,10 +1284,7 @@ main()
   fi
   _mnn_find_env
   _mnn_find_elevator || true
-  MNN_EXEC=$MNN_BIN_DIR/mnn
-  if [[ ! -x $MNN_EXEC ]]; then
-    MNN_EXEC=$SCRIPT_PATH
-  fi
+  MNN_EXEC=$(command -v mnn 2> /dev/null) || MNN_EXEC=$SCRIPT_PATH
   mnn::jobs::load_jobs
   case $ACTION in
     run-job | scheduler | scheduler-all)

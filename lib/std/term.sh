@@ -9,6 +9,20 @@ _STD_TERM_LOADED=1
 
 STD_COLOR_MODE=${STD_COLOR_MODE:-auto}
 STD_C_RESET='' STD_C_BOLD='' STD_C_RED='' STD_C_GREEN='' STD_C_YELLOW='' STD_C_BLUE='' STD_C_DIM=''
+STD_UTF8=0
+STD_SYM_OK=+ STD_SYM_ERR=x STD_SYM_WARN=! STD_SYM_SKIP=-
+
+std::term::init_symbols()
+{
+  case $STD_USER_LOCALE in
+    *[Uu][Tt][Ff]-8* | *[Uu][Tt][Ff]8*)
+      if LC_ALL=$STD_USER_LOCALE true 2> /dev/null; then
+        STD_UTF8=1
+        STD_SYM_OK='✓' STD_SYM_ERR='×' STD_SYM_WARN='!' STD_SYM_SKIP='-'
+      fi
+      ;;
+  esac
+}
 
 std::term::init_color()
 {
@@ -27,5 +41,13 @@ std::term::init_color()
     STD_C_RED=$'\e[31m' STD_C_GREEN=$'\e[32m' STD_C_YELLOW=$'\e[33m' STD_C_BLUE=$'\e[34m'
   else
     STD_C_RESET='' STD_C_BOLD='' STD_C_DIM='' STD_C_RED='' STD_C_GREEN='' STD_C_YELLOW='' STD_C_BLUE=''
+  fi
+  std::term::init_symbols
+  if [[ -z ${STD_PRETTY-} ]]; then
+    if [[ -t 2 && ${TERM-} != dumb ]]; then
+      STD_PRETTY=1
+    else
+      STD_PRETTY=0
+    fi
   fi
 }

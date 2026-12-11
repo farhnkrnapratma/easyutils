@@ -50,25 +50,17 @@ EASYUTILS_LIB=$(_eu_lib) || {
 }
 # shellcheck source=../lib/std/core.sh
 source -- "$EASYUTILS_LIB/std/core.sh"
-std::core::import term log cli fs proc lock xdg self toml config journal rnm/core
+std::core::import term log cli fs proc lock xdg self version toml config journal rnm/core
 SCRIPT_PATH=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/${BASH_SOURCE[0]##*/}
 export LC_ALL=C
 
-RNM_VERSION=2.0.0
-if [[ $(id -u) == 0 ]]; then
-  printf 'rnm: refusing to run as root\n' >&2
-  exit 1
-fi
+std::cli::refuse_root
 
-XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}
-XDG_STATE_HOME=${XDG_STATE_HOME:-$HOME/.local/state}
-XDG_DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
-RNM_CONFIG=$XDG_CONFIG_HOME/rnm/config.toml
-RNM_STATE_DIR=$XDG_STATE_HOME/rnm
+XDG_CONFIG_HOME=$(std::xdg::config_home)
+XDG_STATE_HOME=$(std::xdg::state_home)
+RNM_CONFIG=$(std::xdg::config_file rnm)
+RNM_STATE_DIR=$(std::xdg::state_dir rnm)
 RNM_JOURNAL_DIR=$RNM_STATE_DIR/journal
-RNM_BIN_DIR=$HOME/.local/bin
-RNM_DATA_DIR=$XDG_DATA_HOME/archive-tools
-RNM_LIB_INSTALL=$RNM_DATA_DIR/lib
 
 ACTION=run
 STD_DRY_RUN=0
@@ -121,14 +113,13 @@ Options:
       --rollback [ID]  restore a previous run (default: last)
       --history        list recorded runs
       --force          with --rollback, restore even when identities differ
-      --disable-log    do not write log files
+      --no-log         do not write log files (alias: --disable-log)
+      --no-color       same as --color never
       --config FILE    read settings from FILE
   -c, --gen-config     write a default config (never overwrites)
-  -i, --install        install rnm and its library into ~/.local
-  -r, --reinstall      reinstall rnm
-  -u, --update         update the installed copy from this checkout
-  -x, --uninstall      remove the installed rnm
-  -p, --purge          uninstall and remove config, journals and logs
+      --self-update    update easyutils to the latest release
+      --self-uninstall remove easyutils (keeps configuration and journals)
+      --self-purge     remove easyutils and its configuration, journals and logs
   -V, --version        print the version
   -h, --help           show this help
 
@@ -172,7 +163,8 @@ _rnm_parse_args()
         ;;
       --history) _rnm_set_action history ;;
       --force) FORCE=1 ;;
-      --disable-log) RNM_LOG_ENABLED=0 ;;
+      --no-log | --disable-log) RNM_LOG_ENABLED=0 ;;
+      --no-color) STD_COLOR_MODE=never ;;
       --config)
         i=$((i + 1))
         [[ -n ${args[i]-} ]] || std::cli::usage_die "--config needs a file"
@@ -186,13 +178,11 @@ _rnm_parse_args()
         esac
         ;;
       -c | --gen-config) _rnm_set_action gen-config ;;
-      -i | --install) _rnm_set_action install ;;
-      -r | --reinstall) _rnm_set_action reinstall ;;
-      -u | --update) _rnm_set_action update ;;
-      -x | --uninstall) _rnm_set_action uninstall ;;
-      -p | --purge) _rnm_set_action purge ;;
+      --self-update) _rnm_set_action self-update ;;
+      --self-uninstall) _rnm_set_action self-uninstall ;;
+      --self-purge) _rnm_set_action self-purge ;;
       -V | --version)
-        printf 'rnm %s\n' "$RNM_VERSION"
+        std::version::print
         exit 0
         ;;
       -h | --help)
@@ -782,28 +772,6 @@ CONFIG
   std::log::ok "wrote $RNM_CONFIG"
 }
 
-_rnm_install_self()
-{
-  std::self::install "$SCRIPT_PATH" "$RNM_BIN_DIR/rnm" "$RNM_LIB" "$RNM_LIB_INSTALL" tool toml config rnm-core journal
-}
-
-_rnm_uninstall_self()
-{
-  std::self::uninstall "$RNM_BIN_DIR/rnm" "$RNM_LIB_INSTALL"
-}
-
-_rnm_purge()
-{
-  _rnm_uninstall_self
-  if ((STD_DRY_RUN)); then
-    std::log::dry "remove $RNM_CONFIG and $RNM_STATE_DIR"
-    return 0
-  fi
-  rm -f -- "$RNM_CONFIG"
-  rm -rf -- "$RNM_STATE_DIR"
-  std::log::ok "purged rnm configuration, journals and logs"
-}
-
 main()
 {
   _rnm_parse_args "$@"
@@ -812,19 +780,11 @@ main()
       _rnm_gen_config
       return 0
       ;;
-    install | reinstall | update)
-      _rnm_install_self
-      return 0
-      ;;
-    uninstall)
-      _rnm_uninstall_self
-      return 0
-      ;;
-    purge)
-      _rnm_purge
-      return 0
+    self-update | self-uninstall | self-purge)
+      std::self::run "${ACTION#self-}"
       ;;
   esac
+  ((STD_DRY_RUN)) || std::xdg::migrate_legacy rnm
   _rnm_load_config
   std::xdg::warn_legacy "$RNM_STATE_DIR" "$XDG_CONFIG_HOME/rnm"
   STD_QUIET=0
