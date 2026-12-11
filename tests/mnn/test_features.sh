@@ -120,7 +120,7 @@ assert_true "second wait is also bounded" test "$(sed -n 2p "$WORK/sleep.log")" 
 
 bash "$MNN" --self-update > "$WORK/self.out" 2>&1
 assert_eq 1 "$?" "--self-update is refused in a checkout"
-assert_contains "running from a checkout" "$(cat "$WORK/self.out")" "the refusal explains why"
+assert_contains "install.sh" "$(cat "$WORK/self.out")" "the refusal explains why"
 assert_false "uninstall removes the library" test -e "$XDG_DATA_HOME/archive-tools/lib"
 
 printf '#!/bin/sh\necho "uv start" >> "%s/stop.log"\nsleep 3\necho "uv end" >> "%s/stop.log"\n' "$WORK" "$WORK" > "$WORK/bin/uv"

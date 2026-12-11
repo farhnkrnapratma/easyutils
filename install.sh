@@ -598,7 +598,9 @@ eu_do_uninstall()
   if [ -d "$EU_BASE/backup" ]; then
     eu_warn "kept files moved aside earlier in $EU_BASE/backup"
   else
-    [ "$EU_DRY_RUN" = 1 ] || { rmdir -- "$EU_LOCK" && EU_LOCK=; }
+    [ "$EU_DRY_RUN" = 1 ] || {
+      rmdir -- "$EU_LOCK" && EU_LOCK=
+    }
     eu_act rmdir -- "$EU_BASE"
     [ "$EU_DRY_RUN" = 1 ] || rmdir -- "$EU_PREFIX/share" 2> /dev/null || true
   fi

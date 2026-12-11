@@ -338,7 +338,7 @@ mnn::jobs::scheduler_all()
     return 0
   fi
 
-  while ((!MNN_STOP)); do
+  while ((! MNN_STOP)); do
     earliest=
     for name in "${enabled_jobs[@]}"; do
       next=${due_times[$name]}
@@ -348,7 +348,7 @@ mnn::jobs::scheduler_all()
     done
     now=$(date +%s)
     delay=$((earliest - now))
-    while ((delay > 0 && !MNN_STOP)); do
+    while ((delay > 0 && ! MNN_STOP)); do
       sleep "$((delay > 60 ? 60 : delay))"
       now=$(date +%s)
       delay=$((earliest - now))
@@ -394,7 +394,7 @@ mnn::jobs::scheduler_loop()
   dates=$_MJ_VAL
   [[ -n $dates ]] || std::cli::die "job $name: dates is required for the scheduler"
   mnn::schedule::parse_dates "$dates" || std::cli::die "job $name: unsupported dates: $dates"
-  while ((!MNN_STOP)); do
+  while ((! MNN_STOP)); do
     now=$(date +%s)
     kind=$_SCH_KIND
     h=$_SCH_H m=$_SCH_M dom=$_SCH_DOM
@@ -412,7 +412,7 @@ mnn::jobs::scheduler_loop()
       next=$now
     fi
     delay=$((next - now))
-    while ((delay > 0 && !MNN_STOP)); do
+    while ((delay > 0 && ! MNN_STOP)); do
       sleep "$((delay > 60 ? 60 : delay))"
       now=$(date +%s)
       delay=$((next - now))

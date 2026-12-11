@@ -193,7 +193,7 @@ assert_contains "target=user steps=2 scopes=user,sudo" "$(cat "$WORK/flatpak-ste
 assert_false "there is no separate system Flatpak target" grep -q 'flatpak_system' "$WORK/flatpak-steps.out"
 
 mkdir -p "$WORK/trusted/usr/sbin" "$WORK/trusted/usr/bin"
-cat > "$WORK/trusted/usr/sbin/sudo" <<'EOF'
+cat > "$WORK/trusted/usr/sbin/sudo" << 'EOF'
 #!/bin/sh
 if [ "${1:-}" = -n ]; then shift; fi
 exec "$@"
@@ -222,7 +222,7 @@ assert_eq "$WORK/trusted/usr/sbin/sudo" "$(sed -n 's/^elevator=//p' "$WORK/eleva
 assert_contains "status=1" "$(cat "$WORK/elevator.out")" "a successful empty privileged check confirms no updates"
 assert_false "a trusted sudo symlink does not produce a path warning" grep -q 'elevator path is not trusted' "$WORK/precheck.out"
 
-cat > "$WORK/bin/npm" <<'EOF'
+cat > "$WORK/bin/npm" << 'EOF'
 #!/bin/sh
 case "$*" in
   "outdated --global --json")
@@ -268,7 +268,7 @@ assert_contains "npm update -g" "$(cat "$WORK/calls.log")" "a failed update chec
 unset CALLS_LOG NPM_CHECK_RESULT
 
 export CALLS_LOG="$WORK/calls.log" RUSTUP_HAS_UPDATE=0
-cat > "$WORK/bin/rustup" <<'EOF'
+cat > "$WORK/bin/rustup" << 'EOF'
 #!/bin/sh
 case "$*" in
   check)
@@ -294,7 +294,7 @@ assert_eq 0 "$?" "rustup check proceeds when an update is available"
 assert_contains "rustup update" "$(cat "$CALLS_LOG")" "rustup update runs when its check finds an update"
 
 export CARGO_HAS_UPDATE=0
-cat > "$WORK/bin/cargo" <<'EOF'
+cat > "$WORK/bin/cargo" << 'EOF'
 #!/bin/sh
 case "$*" in
   "install-update -l")
@@ -317,7 +317,7 @@ assert_eq 0 "$?" "cargo check proceeds when a table row needs updating"
 assert_contains "cargo install-update -a" "$(cat "$CALLS_LOG")" "cargo updates when its table reports Yes"
 
 export UV_HAS_UPDATE=0
-cat > "$WORK/bin/uv" <<'EOF'
+cat > "$WORK/bin/uv" << 'EOF'
 #!/bin/sh
 case "$*" in
   "tool list --outdated")
@@ -342,7 +342,7 @@ assert_eq 0 "$?" "uv check proceeds when its outdated list has entries"
 assert_contains "uv tool upgrade --all" "$(cat "$WORK/calls.log")" "uv upgrades when its outdated list is non-empty"
 
 export PIPX_HAS_UPDATE=0
-cat > "$WORK/bin/pipx" <<'EOF'
+cat > "$WORK/bin/pipx" << 'EOF'
 #!/bin/sh
 case "$*" in
   "list --outdated --output json")

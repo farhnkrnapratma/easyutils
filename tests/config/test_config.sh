@@ -4,7 +4,8 @@ ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 # shellcheck source=../lib/assert.sh
 source -- "$ROOT/tests/lib/assert.sh"
 # shellcheck source=../../lib/std/core.sh
-source -- "$ROOT/lib/std/core.sh"; std::core::import config
+source -- "$ROOT/lib/std/core.sh"
+std::core::import config
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/cfgtest.XXXXXX")
 trap 'rm -rf -- "$WORK"' EXIT
@@ -80,6 +81,7 @@ assert_true "duration parse days" std::config::duration_seconds 2d
 assert_eq 172800 "$_CFG_SECONDS" "2d is 172800 seconds"
 assert_false "duration rejects garbage" std::config::duration_seconds 10fortnights
 
+# shellcheck disable=SC2034 # read by std::config
 CFG_ENV_PREFIX=ZZTEST
 write $'schema = 1'
 load

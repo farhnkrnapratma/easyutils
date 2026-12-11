@@ -288,19 +288,19 @@ _mnn_load_config()
 {
   local value
   std::config::load_file "$MNN_CONFIG" || return 0
-  if ((!CLI_LOG_SET)) && std::config::has_file_value core.log; then
+  if ((! CLI_LOG_SET)) && std::config::has_file_value core.log; then
     std::config::get value core.log
     if [[ $value == true ]]; then MNN_LOG_ENABLED=1; else MNN_LOG_ENABLED=0; fi
   fi
-  if ((!CLI_VERBOSE_SET)) && std::config::has_file_value mnn.verbose; then
+  if ((! CLI_VERBOSE_SET)) && std::config::has_file_value mnn.verbose; then
     std::config::get value mnn.verbose
     if [[ $value == true ]]; then MNN_VERBOSE=1; else MNN_VERBOSE=0; fi
   fi
-  if ((!CLI_QUIET_SET)) && std::config::has_file_value mnn.quiet; then
+  if ((! CLI_QUIET_SET)) && std::config::has_file_value mnn.quiet; then
     std::config::get value mnn.quiet
     if [[ $value == true ]]; then MNN_QUIET=1; else MNN_QUIET=0; fi
   fi
-  if ((!CLI_PARALLEL_SET)) && std::config::has_file_value mnn.parallel; then
+  if ((! CLI_PARALLEL_SET)) && std::config::has_file_value mnn.parallel; then
     std::config::get value mnn.parallel
     if [[ $value == true ]]; then MNN_PARALLEL=1; else MNN_PARALLEL=0; fi
   fi
@@ -360,7 +360,7 @@ _mnn_select_targets()
   SELECTED=()
   if ((${#CLI_TARGETS[@]})); then
     requested=("${CLI_TARGETS[@]}")
-  elif [[ ${CFG_LISTLEN[mnn.targets]+x} || ${CFG_VAL[mnn.targets]+x} ]]; then
+  elif [[ ${CFG_LISTLEN["mnn.targets"]+x} || ${CFG_VAL["mnn.targets"]+x} ]]; then
     std::config::list_get requested mnn.targets
   else
     requested=(auto)
@@ -751,8 +751,8 @@ _mnn_run_target_body()
       continue
     fi
     if [[ $step_scope == sudo ]] && ((STD_DRY_RUN == 0)); then
-      if [[ $MNN_ELEVATE == never || -z $_MNN_ELEVATOR || ! -t 0 ]] ||
-        ((_MNN_BACKGROUND)) && [[ ${_MNN_SUDO_READY:-0} != 1 ]]; then
+      if [[ $MNN_ELEVATE == never || -z $_MNN_ELEVATOR || ! -t 0 ]] \
+        || ((_MNN_BACKGROUND)) && [[ ${_MNN_SUDO_READY:-0} != 1 ]]; then
         std::log::warn "$name: skipping system-scoped step $((step_index + 1)), elevation is unavailable"
         continue
       fi
@@ -961,7 +961,7 @@ _mnn_done_text()
     color=$STD_C_RED
     ncolor=$STD_C_RED
     text="$color$_MNN_SYM_ERR$STD_C_RESET $ncolor$name$STD_C_RESET:${joined:+ $joined}"
-  elif ((rc == 0 && _MNN_NO_UPDATES && !_MNN_STEP_RAN)); then
+  elif ((rc == 0 && _MNN_NO_UPDATES && ! _MNN_STEP_RAN)); then
     text="$color$_MNN_SYM_OK$STD_C_RESET $ncolor$name$STD_C_RESET: Up to date"
   elif [[ " ${SKIPPED_TARGETS[*]-} " == *" $name "* ]]; then
     text="$STD_C_YELLOW$_MNN_SYM_SKIP$STD_C_RESET $STD_C_YELLOW$name$STD_C_RESET: Skipped"
@@ -1280,7 +1280,7 @@ main()
   trap '_mnn_on_signal' INT TERM HUP
   trap std::proc::cleanup EXIT
   MNN_PROGRESS=0
-  if ((!MNN_QUIET && !MNN_VERBOSE && !STD_DRY_RUN)) && [[ -t 2 ]]; then
+  if ((! MNN_QUIET && ! MNN_VERBOSE && ! STD_DRY_RUN)) && [[ -t 2 ]]; then
     MNN_PROGRESS=1
   fi
   ((MNN_PROGRESS)) || std::log::info "targets: ${SELECTED[*]}"

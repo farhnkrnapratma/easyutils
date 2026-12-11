@@ -602,17 +602,17 @@ _rnm_rollback()
     fi
     outcome=
     if [[ $kind == case ]]; then
-      if ((tmpx && !dstx && !srcx)); then
+      if ((tmpx && ! dstx && ! srcx)); then
         outcome=move-tmp
-      elif ((dstx && !srcx && !tmpx)); then
+      elif ((dstx && ! srcx && ! tmpx)); then
         outcome=move-dst
-      elif ((srcx && !dstx && !tmpx)); then
+      elif ((srcx && ! dstx && ! tmpx)); then
         outcome=original
       fi
     else
-      if ((dstx && !srcx)); then
+      if ((dstx && ! srcx)); then
         outcome=move-dst
-      elif ((srcx && !dstx)); then
+      elif ((srcx && ! dstx)); then
         outcome=original
       fi
     fi

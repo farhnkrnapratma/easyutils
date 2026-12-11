@@ -32,7 +32,6 @@ assert_contains 'command_user="alice"' "$out" "openrc runs the job as its user"
 assert_false "openrc refuses a missing user" render mnn::backends::render_service_script openrc nightly /usr/bin/mnn
 assert_false "sysvinit refuses an unsafe user" render mnn::backends::render_service_script sysvinit nightly /usr/bin/mnn 'x;id'
 
-
 out=$(render mnn::backends::render_launchd nightly '/opt/a&b/mnn')
 assert_contains '<string>/opt/a&amp;b/mnn</string>' "$out" "launchd escapes XML in the path"
 assert_contains '<string>id.my.fkp.easyutils.mnn.nightly</string>' "$out" "launchd uses the easyutils label"

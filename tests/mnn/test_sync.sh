@@ -4,7 +4,8 @@ ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 # shellcheck source=../lib/assert.sh
 source -- "$ROOT/tests/lib/assert.sh"
 # shellcheck source=../../lib/std/core.sh
-source -- "$ROOT/lib/std/core.sh"; std::core::import mnn/sync
+source -- "$ROOT/lib/std/core.sh"
+std::core::import mnn/sync
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/mnnsync.XXXXXX")
 trap 'rm -rf -- "$WORK"' EXIT

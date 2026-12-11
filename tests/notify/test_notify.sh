@@ -36,7 +36,8 @@ SRVPID=$!
 sleep 2
 
 # shellcheck source=../../lib/std/core.sh
-source -- "$ROOT/lib/std/core.sh"; std::core::import notify
+source -- "$ROOT/lib/std/core.sh"
+std::core::import notify
 NOTIFY_DRY_RUN=0
 NOTIFY_BACKEND=std::notify::send std::notify::send low mnn-job "mnn: 3 updated" "uv & bun <ok>"
 NOTIFY_BACKEND=dbus std::notify::send critical mnn-job "mnn: failed" "cargo exit 1"

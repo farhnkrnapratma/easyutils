@@ -1,0 +1,45 @@
+# Contributing
+
+## Setup
+
+```sh
+nix develop          # or install bash 4.4+, shellcheck, shfmt, groff, gnupg, python3, git, bun
+bun install          # commitlint and the git hooks
+git flow config sync
+```
+
+## Build and test
+
+- `run check` (or `bash scripts/check.sh`): `bash -n`, `shellcheck -S style`, `shfmt -d` (settings in `.editorconfig`), the manual pages and every test.
+- `run test [FILTER]`: the test files under `tests/`, optionally only those whose path contains FILTER.
+- `run e2e`: builds signed releases, serves them on 127.0.0.1 and drives `install.sh`.
+- `nix flake check`: formatting, the Nix package and the tests in the sandbox.
+
+Tests use the small assertion helpers in `tests/lib/assert.sh`; each `tests/*/test_*.sh` file is a standalone script.
+
+## Repository layout
+
+| Path | Contents |
+| --- | --- |
+| `bin/` | the four tools |
+| `lib/std/` | the shared `std::` library |
+| `lib/mnn/`, `lib/rnm/` | tool-only modules |
+| `share/man/man1/`, `share/completions/` | manual pages and shell completions |
+| `install.sh` | the release installer |
+| `scripts/` | `check.sh`, `dist.sh`, `release.sh` |
+| `tests/` | unit, integration and end-to-end tests |
+
+## Releasing
+
+1. Bump `EASYUTILS_VERSION` in `lib/std/version.sh`, the `.TH` lines of the manual pages and `CHANGELOG.md` on a `release/X.Y.Z` branch, merge it into `main` and push the signed tag `vX.Y.Z`.
+2. CircleCI builds the archive and checksum files and creates a draft GitHub release.
+3. `run release vX.Y.Z` rebuilds the archive locally, checks it matches CI, signs the checksum files with the release key (pinentry asks for the passphrase), uploads the signatures and publishes the release.
+4. Approve the `hold-publish` job in CircleCI; it verifies the signatures and uploads `install.sh` and `latest` to `sh.fkp.my.id`.
+
+## Submitting changes
+
+Branch from `develop` (`git flow feature start <name>`), keep `run check` green, sign off every commit (`git commit -s`) with a Conventional Commits message, and open a pull request against `develop`.
+
+## Reporting security issues
+
+See [SECURITY.md](SECURITY.md).

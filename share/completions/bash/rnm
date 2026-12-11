@@ -8,9 +8,15 @@ _rnm()
   opts="-n --dry-run --rollback --history --force --no-log --disable-log --color --no-color --config -c --gen-config --self-update --self-uninstall --self-purge -V --version -h --help --kebab-case --snake-case --camel-case --pascal-case --screaming-snake-case"
 
   case $prev in
-    --config | -f) mapfile -t COMPREPLY < <(compgen -f -- "$cur") ; return 0 ;;
-    --color) mapfile -t COMPREPLY < <(compgen -W "auto always never" -- "$cur") ; return 0 ;;
-    --rollback) mapfile -t COMPREPLY < <(compgen -W "last" -- "$cur") ; return 0 ;;
+    --config | -f)
+      mapfile -t COMPREPLY < <(compgen -f -- "$cur"); return 0
+      ;;
+    --color)
+      mapfile -t COMPREPLY < <(compgen -W "auto always never" -- "$cur"); return 0
+      ;;
+    --rollback)
+      mapfile -t COMPREPLY < <(compgen -W "last" -- "$cur"); return 0
+      ;;
   esac
   if [[ $cur == -* ]]; then
     mapfile -t COMPREPLY < <(compgen -W "$opts" -- "$cur")

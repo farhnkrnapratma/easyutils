@@ -19,6 +19,11 @@ for cmd in python3 gpg git sha512sum b2sum sha256sum md5sum curl; do
   fi
 done
 
+if ! git -C "$ROOT" rev-parse --is-inside-work-tree > /dev/null 2>&1; then
+  printf 'test_install.sh: skipped, not a git checkout\n'
+  exit 0
+fi
+
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/eu-e2e.XXXXXX")
 SERVER=
 cleanup()

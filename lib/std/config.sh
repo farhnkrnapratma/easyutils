@@ -8,7 +8,6 @@
 _STD_CONFIG_LOADED=1
 std::core::import toml cli fs log
 
-
 declare -gA CFG_TYPE=()
 declare -gA CFG_DEFAULT=()
 declare -gA CFG_ENUM=()
@@ -201,7 +200,7 @@ std::config::load()
           _cfg_fail "$file: $dotted: array elements must be strings"
           return 1
         fi
-        CFG_LIST[$dotted.$i]=${TOML_VAL[$elem]}
+        CFG_LIST["$dotted.$i"]=${TOML_VAL[$elem]}
       done
       CFG_LISTLEN[$dotted]=$n
       continue
@@ -256,7 +255,7 @@ std::config::list_get()
   if [[ -n ${CFG_LISTLEN[$path]+x} ]]; then
     n=${CFG_LISTLEN[$path]}
     for ((i = 0; i < n; i++)); do
-      _clo+=("${CFG_LIST[$path.$i]}")
+      _clo+=("${CFG_LIST["$path.$i"]}")
     done
     return 0
   fi

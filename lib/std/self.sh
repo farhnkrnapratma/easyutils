@@ -29,7 +29,7 @@ std::self::run()
     std::cli::die "running from a checkout ($root); use git pull, or install it with install.sh"
   fi
   [[ $root == */share/easyutils/versions/* ]] \
-    || std::cli::die "cannot find the easyutils installation for $root"
+    || std::cli::die "$root was not installed by install.sh; update it the way you installed it"
   base=${root%/versions/*}
   prefix=${base%/share/easyutils}
   installer=$base/current/install.sh

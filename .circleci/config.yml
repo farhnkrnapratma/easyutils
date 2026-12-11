@@ -1,0 +1,190 @@
+version: 2.1
+
+executors:
+  nix:
+    docker:
+      - image: nixos/nix:2.36.0
+    resource_class: medium
+    environment:
+      NIX_CONFIG: "experimental-features = nix-command flakes"
+
+commands:
+  setup-bun:
+    steps:
+      - run:
+          name: Install bun
+          command: |
+            curl -fsSL https://bun.sh/install | bash -s "bun-v1.4.5"
+            ln -sf "$HOME/.bun/bin/bun" "$HOME/.bun/bin/bunx"
+            echo 'export PATH="$HOME/.bun/bin:$PATH"' >> "$BASH_ENV"
+  setup-trufflehog:
+    steps:
+      - run:
+          name: Install trufflehog
+          command: |
+            base=https://github.com/trufflesecurity/trufflehog/releases/download/v3.99.8
+            curl -fsSL -o "$HOME/trufflehog.tar.gz" "$base/trufflehog_3.99.8_linux_amd64.tar.gz"
+            curl -fsSL -o "$HOME/trufflehog.sums" "$base/trufflehog_3.99.8_checksums.txt"
+            (cd "$HOME" && grep ' trufflehog_3.99.8_linux_amd64.tar.gz$' trufflehog.sums | awk '{print $1"  trufflehog.tar.gz"}' | sha256sum -c -)
+            mkdir -p "$HOME/.local/bin"
+            tar -xzf "$HOME/trufflehog.tar.gz" -C "$HOME/.local/bin" trufflehog
+            echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$BASH_ENV"
+
+jobs:
+  reuse:
+    docker:
+      - image: cimg/python:3.12
+    resource_class: small
+    steps:
+      - checkout
+      - run: pip install --quiet reuse==6.3.0
+      - run: reuse lint
+
+  nix:
+    executor: nix
+    steps:
+      - checkout
+      - run:
+          name: nix flake check (formatting, shellcheck, man pages, package, tests)
+          command: nix flake check -L
+
+  test:
+    parameters:
+      image:
+        type: string
+    docker:
+      - image: << parameters.image >>
+    resource_class: medium
+    steps:
+      - run:
+          name: Install test dependencies
+          shell: /bin/sh
+          command: |
+            if command -v apt-get > /dev/null; then
+              apt-get update -qq
+              DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+                bash git openssh-client ca-certificates curl gnupg python3 procps util-linux rsync diffutils gawk
+            elif command -v dnf > /dev/null; then
+              dnf install -y -q git openssh-clients curl gnupg2 python3 procps-ng util-linux rsync diffutils gawk findutils tar gzip which
+            else
+              apk add --no-cache bash git openssh-client curl gnupg python3 procps util-linux rsync diffutils gawk coreutils findutils grep sed tar gzip
+            fi
+            if command -v useradd > /dev/null; then useradd -m tester; else adduser -D tester; fi
+      - checkout:
+          path: /home/tester/work
+      - run:
+          name: Tests (as a regular user; the tools refuse root)
+          shell: /bin/sh
+          command: |
+            chown -R tester /home/tester/work
+            su tester -s /bin/sh -c 'cd /home/tester/work && bash --version | head -1 && bash tests/run.sh'
+
+  secrets:
+    docker:
+      - image: cimg/base:current
+    resource_class: small
+    steps:
+      - checkout
+      - setup-trufflehog
+      - run: trufflehog git file://. --results=verified --fail --no-update
+
+  commitlint:
+    docker:
+      - image: cimg/node:24.22
+    resource_class: small
+    steps:
+      - checkout
+      - setup-bun
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run:
+          name: Lint commit messages since develop
+          command: |
+            base=$(git merge-base HEAD origin/develop 2> /dev/null || git rev-list --max-parents=0 HEAD)
+            bunx --no-install commitlint --from "$base" --to HEAD --verbose
+
+  release-build:
+    executor: nix
+    steps:
+      - checkout
+      - run:
+          name: Check the tag matches the version
+          command: |
+            version=$(sed -n 's/^EASYUTILS_VERSION=//p' lib/std/version.sh)
+            test "$CIRCLE_TAG" = "v$version"
+      - run:
+          name: Build the archive and checksums
+          command: nix develop -c bash scripts/dist.sh dist
+      - run:
+          name: Create the draft release
+          command: |
+            awk -v v="## ${CIRCLE_TAG#v}" '$0 == v { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > notes.md
+            prerelease=
+            case $CIRCLE_TAG in *-rc.*) prerelease=--prerelease ;; esac
+            nix develop -c gh release create "$CIRCLE_TAG" --repo farhnkrnapratma/easyutils \
+              --draft --verify-tag $prerelease --title "$CIRCLE_TAG" --notes-file notes.md dist/*
+      - persist_to_workspace:
+          root: .
+          paths: [dist]
+
+  publish-installer:
+    executor: nix
+    steps:
+      - checkout
+      - attach_workspace:
+          at: .
+      - run:
+          name: Verify the published signatures
+          command: |
+            nix develop -c bash -c '
+              set -euo pipefail
+              test "$(gh release view "$CIRCLE_TAG" --repo farhnkrnapratma/easyutils --json isDraft -q .isDraft)" = false
+              gh release download "$CIRCLE_TAG" --repo farhnkrnapratma/easyutils -D signed -p "*.asc" -p "*SUMS"
+              export GNUPGHOME=$(mktemp -d)
+              gpg --batch --import KEYS
+              for sums in SHA512SUMS B2SUMS SHA256SUMS; do
+                cmp -s "signed/$sums" "dist/$sums"
+                gpg --batch --status-fd 1 --verify "signed/$sums.asc" "signed/$sums" \
+                  | grep -q "VALIDSIG .* 440D2C6DF110AF257A97C26507723A92A04788B3$"
+              done
+              (cd dist && sha512sum -c --ignore-missing ../signed/SHA512SUMS)'
+      - run:
+          name: Upload install.sh and latest to sh.fkp.my.id
+          command: |
+            nix develop -c bash -c '
+              set -euo pipefail
+              put() { bunx wrangler@4 r2 object put "easyutils-sh/easyutils/$1" --remote --file "$2" --content-type "$3" --cache-control "public, max-age=300"; }
+              put install.sh dist/install.sh "text/x-shellscript; charset=utf-8"
+              case $CIRCLE_TAG in
+                *-rc.*) echo "release candidate: latest is not moved" ;;
+                *) printf "%s\n" "$CIRCLE_TAG" > latest && put latest latest "text/plain; charset=utf-8" ;;
+              esac'
+
+workflows:
+  ci:
+    jobs:
+      - reuse
+      - nix
+      - secrets
+      - commitlint
+      - test:
+          matrix:
+            alias: test-matrix
+            parameters:
+              image: ["debian:stable-slim", "ubuntu:20.04", "fedora:latest", "alpine:latest", "bash:4.4"]
+  release:
+    jobs:
+      - release-build:
+          context: easyutils-release
+          filters: &tags
+            tags:
+              only: /^v.*/
+            branches:
+              ignore: /.*/
+      - hold-publish:
+          type: approval
+          requires: [release-build]
+          filters: *tags
+      - publish-installer:
+          context: [easyutils-release, easyutils-r2]
+          requires: [hold-publish]
+          filters: *tags

@@ -10,3 +10,25 @@ indent_size = 2
 
 [*.{md,1}]
 trim_trailing_whitespace = false
+
+
+[*.sh]
+shell_variant = bash
+switch_case_indent = true
+function_next_line = true
+space_redirects = true
+binary_next_line = true
+
+[bin/*]
+shell_variant = bash
+switch_case_indent = true
+function_next_line = true
+space_redirects = true
+binary_next_line = true
+
+[share/completions/bash/*]
+shell_variant = bash
+switch_case_indent = true
+function_next_line = true
+space_redirects = true
+binary_next_line = true

@@ -4,7 +4,8 @@ ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 # shellcheck source=../lib/assert.sh
 source -- "$ROOT/tests/lib/assert.sh"
 # shellcheck source=../../lib/std/core.sh
-source -- "$ROOT/lib/std/core.sh"; std::core::import toml
+source -- "$ROOT/lib/std/core.sh"
+std::core::import toml
 
 load()
 {
@@ -173,6 +174,7 @@ name = "a"
 name = "b"
 [job.extra]
 n = 1'
+n=
 std::toml::len n job && assert_eq 2 "$n" "arrays of tables: length"
 assert_eq b "$(val job 1 name)" "arrays of tables: element field"
 assert_eq 1 "$(val job 1 extra n)" "arrays of tables: sub-table binds to last element"

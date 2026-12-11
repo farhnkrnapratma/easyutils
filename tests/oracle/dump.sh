@@ -5,7 +5,8 @@ ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 LC_ALL=C
 export LC_ALL
 # shellcheck source=../../lib/std/core.sh
-source -- "$ROOT/lib/std/core.sh"; std::core::import toml
+source -- "$ROOT/lib/std/core.sh"
+std::core::import toml
 
 hexenc()
 {

@@ -381,13 +381,19 @@ mnn::targets::updates_available()
       return 0
     fi
     [[ ${_MNN_BACKGROUND:-0} == 1 ]] && elevator_args=(-n)
-    if output=$(exec 9>&-; LC_ALL=C timeout_cmd "$check_timeout" "$resolved_elevator" "${elevator_args[@]}" "${argv[@]}" 2>&1); then
+    if output=$(
+      exec 9>&-
+      LC_ALL=C timeout_cmd "$check_timeout" "$resolved_elevator" "${elevator_args[@]}" "${argv[@]}" 2>&1
+    ); then
       status=0
     else
       status=$?
     fi
   else
-    if output=$(exec 9>&-; LC_ALL=C timeout_cmd "$check_timeout" "${argv[@]}" 2>&1); then
+    if output=$(
+      exec 9>&-
+      LC_ALL=C timeout_cmd "$check_timeout" "${argv[@]}" 2>&1
+    ); then
       status=0
     else
       status=$?
@@ -397,8 +403,8 @@ mnn::targets::updates_available()
   case $check_kind in
     status)
       if ((status == 0)); then
-        if [[ -z $output ]] ||
-          [[ $name == dnf && $output == "Last metadata expiration check:"* && $output != *$'\n'* ]]; then
+        if [[ -z $output ]] \
+          || [[ $name == dnf && $output == "Last metadata expiration check:"* && $output != *$'\n'* ]]; then
           return 1
         fi
         _mnn_targets_updates_warn "$name: ambiguous update-check output; proceeding with update"
@@ -407,8 +413,8 @@ mnn::targets::updates_available()
       fi
       ;;
     apt)
-      if ((status == 0)) &&
-        [[ $output == *"0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded."* ]]; then
+      if ((status == 0)) \
+        && [[ $output == *"0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded."* ]]; then
         return 1
       fi
       _mnn_targets_updates_warn "$name: update check failed or was ambiguous; proceeding with update"
@@ -436,8 +442,8 @@ mnn::targets::updates_available()
       _mnn_targets_updates_warn "$name: update check failed or was ambiguous; proceeding with update"
       ;;
     marker)
-      if ((status == 0)) && [[ $output == *"$no_update_marker"* ]] &&
-        [[ $output != *"Update available"* ]] && [[ $output != *"upgradable"* ]]; then
+      if ((status == 0)) && [[ $output == *"$no_update_marker"* ]] \
+        && [[ $output != *"Update available"* ]] && [[ $output != *"upgradable"* ]]; then
         return 1
       fi
       _mnn_targets_updates_warn "$name: update check failed or was ambiguous; proceeding with update"
@@ -452,9 +458,9 @@ mnn::targets::updates_available()
       _mnn_targets_updates_warn "$name: update check failed (exit $status); proceeding with update"
       ;;
     pipx_json)
-      if ((status == 0)) &&
-        [[ $output =~ \"status\"[[:space:]]*:[[:space:]]*\"success\" ]] &&
-        [[ $output =~ \"errors\"[[:space:]]*:[[:space:]]*\[[[:space:]]*\] ]]; then
+      if ((status == 0)) \
+        && [[ $output =~ \"status\"[[:space:]]*:[[:space:]]*\"success\" ]] \
+        && [[ $output =~ \"errors\"[[:space:]]*:[[:space:]]*\[[[:space:]]*\] ]]; then
         if [[ $output =~ \"packages\"[[:space:]]*:[[:space:]]*\[[[:space:]]*\] ]]; then
           return 1
         fi
@@ -491,8 +497,8 @@ mnn::targets::updates_available()
     rustup)
       if ((status == 0)); then
         lower_output=${output,,}
-        if [[ -z ${lower_output//[[:space:]]/} ]] ||
-          [[ $lower_output == *"up to date"* && $lower_output != *"update available"* ]]; then
+        if [[ -z ${lower_output//[[:space:]]/} ]] \
+          || [[ $lower_output == *"up to date"* && $lower_output != *"update available"* ]]; then
           return 1
         fi
         [[ $lower_output == *"update available"* ]] && return 0

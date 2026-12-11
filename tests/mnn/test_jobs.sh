@@ -3,7 +3,8 @@ set -uo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 # shellcheck source=../lib/assert.sh
 source -- "$ROOT/tests/lib/assert.sh"
-source -- "$ROOT/lib/std/core.sh"; std::core::import mnn/schedule
+source -- "$ROOT/lib/std/core.sh"
+std::core::import mnn/schedule
 MNN=$ROOT/bin/mnn
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/mnnjobs.XXXXXX")

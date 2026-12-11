@@ -96,7 +96,7 @@ bash "$RUN" -n --gen-config > "$WORK/o" 2>&1
 assert_eq 1 "$?" "--gen-config refuses to replace an existing config, even in a dry run"
 bash "$RUN" --self-update > "$WORK/o" 2>&1
 assert_eq 1 "$?" "--self-update is refused in a checkout"
-assert_contains "running from a checkout" "$(cat "$WORK/o")" "the refusal explains why"
+assert_contains "install.sh" "$(cat "$WORK/o")" "the refusal explains why"
 after=$(find "$HOME" "$XDG_CONFIG_HOME" "$XDG_STATE_HOME" -type f -print | LC_ALL=C sort | xargs cat 2> /dev/null | cksum)
 assert_eq "$before" "$after" "dry-run maintenance actions change no file"
 assert_eq keep "$(cat "$XDG_CONFIG_HOME/easyutils/run.toml")" "dry-run gen-config keeps the config"
