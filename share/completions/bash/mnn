@@ -1,0 +1,29 @@
+# bash completion for mnn
+_mnn()
+{
+  local cur prev opts targets
+  COMPREPLY=()
+  cur="${COMP_WORDS[COMP_CWORD]}"
+  prev="${COMP_WORDS[COMP_CWORD - 1]}"
+  opts="--root -n --dry-run -v --verbose -q --quiet -P --parallel -j --jobs -s --skip --config --color --disable-log --list-targets -c --gen-config -i --install -r --reinstall -u --update -x --uninstall -p --purge -V --version -h --help --run-job --scheduler --backend --level"
+  targets="auto all apt dnf yum zypper pacman apk xbps emerge eopkg snap flatpak rpm_ostree transactional pkg_freebsd pkg_termux pkgin pkg_add port brew nix rustup cargo uv pipx bun pnpm npm conda soar aur winget scoop choco msys2"
+
+  case $prev in
+    --backend) mapfile -t COMPREPLY < <(compgen -W "auto systemd cron runit openrc dinit sysvinit launchd schtasks" -- "$cur") ; return 0 ;;
+    --root) mapfile -t COMPREPLY < <(compgen -d -- "$cur") ; return 0 ;;
+    --level) mapfile -t COMPREPLY < <(compgen -W "user system" -- "$cur") ; return 0 ;;
+    --color) mapfile -t COMPREPLY < <(compgen -W "auto always never" -- "$cur") ; return 0 ;;
+    --config) mapfile -t COMPREPLY < <(compgen -f -- "$cur") ; return 0 ;;
+  esac
+  if [[ ${COMP_WORDS[1]-} == schedule && $COMP_CWORD -eq 2 ]]; then
+    mapfile -t COMPREPLY < <(compgen -W "render install remove status list" -- "$cur")
+    return 0
+  fi
+  if [[ $cur == -* ]]; then
+    mapfile -t COMPREPLY < <(compgen -W "$opts" -- "$cur")
+    return 0
+  fi
+  mapfile -t COMPREPLY < <(compgen -W "$targets schedule notify" -- "$cur")
+}
+
+complete -F _mnn mnn

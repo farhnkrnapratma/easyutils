@@ -1,0 +1,73 @@
+# bash completion for run
+_run_config_args()
+{
+  local i
+  for ((i = 1; i < COMP_CWORD; i++)); do
+    case ${COMP_WORDS[i]} in
+      -f | --file) printf '%s\n' --file "${COMP_WORDS[i + 1]}" ;;
+      --file=*) printf '%s\n' "${COMP_WORDS[i]}" ;;
+    esac
+  done
+}
+
+_run_targets()
+{
+  local -a config_args
+  mapfile -t config_args < <(_run_config_args)
+  run "${config_args[@]}" --targets 2> /dev/null | cut -f1
+}
+
+_run()
+{
+  local cur prev opts completion_modes word i seen_target=0
+  COMPREPLY=()
+  cur="${COMP_WORDS[COMP_CWORD]}"
+  prev="${COMP_WORDS[COMP_CWORD - 1]}"
+  opts="--dry-run -n --list -l --targets --file -f --set -s --init --disable-log --trust --gen-config -c --install-completions --install -i --reinstall -r --update -u --uninstall -x --purge -p --help -h --"
+  completion_modes="bash fish zsh nu all detect"
+
+  case $prev in
+    -f | --file)
+      mapfile -t COMPREPLY < <(compgen -f -- "$cur")
+      return 0
+      ;;
+    -s | --set)
+      return 0
+      ;;
+    --install-completions)
+      mapfile -t COMPREPLY < <(compgen -W "$completion_modes" -- "$cur")
+      return 0
+      ;;
+  esac
+
+  if [[ $cur == --install-completions=* ]]; then
+    mapfile -t COMPREPLY < <(compgen -W "$completion_modes" -- "${cur#*=}")
+    COMPREPLY=("${COMPREPLY[@]/#/--install-completions=}")
+    return 0
+  fi
+
+  for ((i = 1; i < COMP_CWORD; i++)); do
+    word=${COMP_WORDS[i]}
+    case $word in
+      -f | --file | -s | --set | --install-completions) i=$((i + 1)) ;;
+      --) ;;
+      -*) ;;
+      *)
+        seen_target=1
+        break
+        ;;
+    esac
+  done
+
+  if [[ $seen_target -eq 0 && $cur == -* ]]; then
+    mapfile -t COMPREPLY < <(compgen -W "$opts" -- "$cur")
+    return 0
+  fi
+
+  mapfile -t COMPREPLY < <(compgen -W "$(_run_targets)" -- "$cur")
+  if [[ $seen_target -eq 1 ]]; then
+    mapfile -t -O "${#COMPREPLY[@]}" COMPREPLY < <(compgen -f -- "$cur")
+  fi
+}
+
+complete -o filenames -F _run run

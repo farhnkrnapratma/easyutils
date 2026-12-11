@@ -1,0 +1,13 @@
+{
+  "name": "easyutils",
+  "private": true,
+  "type": "module",
+  "license": "MIT OR Apache-2.0",
+  "scripts": {
+    "prepare": "bash .githooks/install.sh"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0"
+  }
+}

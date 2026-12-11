@@ -1,0 +1,11 @@
+#compdef rnm
+_rnm() {
+  local -a opts
+  opts=("-n" "--dry-run" "--rollback" "--history" "--force" "--disable-log" "--config" "-c" "--gen-config" "-i" "--install" "-r" "--reinstall" "-u" "--update" "-x" "--uninstall" "-p" "--purge" "-V" "--version" "-h" "--help" "--kebab-case" "--snake-case" "--camel-case" "--pascal-case" "--screaming-snake-case")
+  _arguments -s \
+    '--rollback[restore a previous run]:id:(last)' \
+    '--config[config file]:file:_files' \
+    '*:directory:_directories' \
+    "${opts[@]}"
+}
+_rnm "$@"

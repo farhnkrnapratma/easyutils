@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+set -uo pipefail
+ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
+# shellcheck source=../lib/assert.sh
+source -- "$ROOT/tests/lib/assert.sh"
+RNM=$ROOT/bin/rnm
+
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/rnmtest.XXXXXX")
+trap 'rm -rf -- "$WORK"' EXIT
+export HOME=$WORK/home XDG_CONFIG_HOME=$WORK/cfg XDG_DATA_HOME=$WORK/data XDG_STATE_HOME=$WORK/state
+mkdir -p -- "$HOME" "$WORK/tree"
+T=$WORK/tree
+
+build_tree()
+{
+  rm -rf -- "$T"
+  mkdir -p -- "$T/Dir One/Sub Dir" "$T/.git"
+  printf 'a' > "$T/My Photo (2024).JPG"
+  printf 'b' > "$T/A B.txt"
+  printf 'c' > "$T/a_b.txt"
+  printf 'd' > "$T/Dir One/Sub Dir/File Name.txt"
+  printf 'e' > "$T/notes 2024.05.12 meeting"
+  printf 'f' > "$T/café Ünïcode.md"
+  printf 'g' > "$T/$(printf 'line\nbreak name.txt')"
+  printf 'h' > "$T/archive.tar.GZ"
+  printf 'i' > "$T/.hidden File.md"
+  printf 'j' > "$T/.git/Config Stuff"
+  printf 'k' > "$T/LICENSE MIT"
+}
+
+snapshot()
+{
+  (cd -- "$T" && find . -mindepth 1 -print0 | LC_ALL=C sort -z | while IFS= read -r -d '' p; do
+    printf '%s|%s\n' "$(stat -c %i -- "$p")" "$p"
+  done)
+}
+
+build_tree
+before=$(snapshot)
+
+out=$(bash "$RNM" -n "$T" 2>&1)
+assert_eq 0 "$?" "dry run succeeds"
+assert_eq "$before" "$(snapshot)" "dry run changes nothing"
+assert_contains "my-photo-2024.jpg" "$out" "dry run plans the photo rename"
+assert_contains "a-b-1.txt" "$out" "colliding name gets a numeric suffix in the plan"
+assert_false "dry run writes no journal" test -d "$XDG_STATE_HOME/rnm/journal"
+
+out=$(bash "$RNM" "$T" 2>&1)
+assert_eq 0 "$?" "real run succeeds"
+assert_true "photo renamed" test -f "$T/my-photo-2024.jpg"
+assert_true "collision: first kept canonical name" test -f "$T/a-b.txt"
+assert_true "collision: second gets suffix" test -f "$T/a-b-1.txt"
+assert_true "nested name renamed" test -f "$T/dir-one/sub-dir/file-name.txt"
+assert_true "dotted date name renamed" test -f "$T/notes-2024-05-12-meeting"
+assert_true "newline becomes separator" test -f "$T/line-break-name.txt"
+assert_true "tar.gz extension lowercased" test -f "$T/archive.tar.gz"
+assert_true "hidden entries untouched" test -f "$T/.hidden File.md"
+assert_true "excluded .git untouched" test -f "$T/.git/Config Stuff"
+assert_true "excluded LICENSE untouched" test -f "$T/LICENSE MIT"
+assert_eq 1 "$(find "$XDG_STATE_HOME/rnm/journal" -name '*.jnl' | wc -l)" "one journal written"
+journal=$(find "$XDG_STATE_HOME/rnm/journal" -name '*.jnl')
+assert_contains "E" "$(tail -1 "$journal")" "journal ends with a footer"
+
+after_run=$(snapshot)
+bash "$RNM" "$T" > /dev/null 2>&1
+assert_eq 0 "$?" "second run on canonical tree succeeds"
+assert_eq "$after_run" "$(snapshot)" "idempotent: second run changes nothing"
+
+bash "$RNM" --rollback > "$WORK/rb.out" 2>&1
+assert_eq 0 "$?" "rollback succeeds"
+assert_eq "$before" "$(snapshot)" "rollback restores every name and inode"
+
+bash "$RNM" --rollback > "$WORK/rb2.out" 2>&1
+assert_eq 0 "$?" "second rollback is a no-op"
+
+build_tree
+before=$(snapshot)
+bash "$RNM" "$T" > /dev/null 2>&1
+mapfile -t jn < <(find "$XDG_STATE_HOME/rnm/journal" -name '*.jnl' 2> /dev/null | LC_ALL=C sort)
+if ((${#jn[@]} >= 1)); then
+  j=${jn[${#jn[@]} - 1]}
+  cp -- "$j" "$WORK/full.jnl"
+  head -n -1 "$WORK/full.jnl" | head -n -2 > "$j"
+  printf 'D\t3' >> "$j"
+  bash "$RNM" --rollback last > "$WORK/crash.out" 2>&1
+  assert_eq 0 "$?" "rollback of a journal truncated mid-run succeeds"
+  assert_eq "$before" "$(snapshot)" "truncated journal still restores the tree"
+else
+  assert_eq 1 0 "expected exactly one journal for the crash test"
+fi
+
+build_tree
+bash "$RNM" "$T" > /dev/null 2>&1
+rm -f -- "$T/a-b-1.txt"
+printf 'intruder' > "$T/a-b-1.txt"
+bash "$RNM" --rollback > "$WORK/conf.out" 2>&1
+assert_eq 1 "$?" "rollback refuses when a planned name holds a different file"
+assert_contains "identity changed" "$(cat "$WORK/conf.out")" "conflict is explained"
+
+bash "$RNM" --config "$WORK/none.toml" --history > "$WORK/hist.out" 2>&1
+assert_eq 0 "$?" "history lists recorded runs"
+
+printf 'schema = 1\n[rnm]\ncase = "shouting"\n' > "$WORK/bad.toml"
+bash "$RNM" --config "$WORK/bad.toml" -n "$T" > /dev/null 2>&1
+assert_eq 78 "$?" "invalid case style in config exits 78"
+
+bash "$RNM" --snake-case -n "$T" > "$WORK/snake.out" 2>&1
+assert_contains "my_photo_2024.jpg" "$(cat "$WORK/snake.out")" "--snake-case overrides the default"
+
+bash "$RNM" -n "$WORK" 2> /dev/null
+assert_eq 0 "$?" "dry run on a directory with nothing to rename"
+
+build_tree_big()
+{
+  rm -rf -- "$T"
+  mkdir -p -- "$T"
+  local i
+  for ((i = 0; i < 300; i++)); do
+    printf 'x' > "$T/File Number $i.TXT"
+  done
+}
+build_tree_big
+before_big=$(snapshot)
+bash "$RNM" "$T" > /dev/null 2>&1 &
+rnm_pid=$!
+for ((tries = 0; tries < 400; tries++)); do
+  jf=$(find "$XDG_STATE_HOME/rnm/journal" -name '*.jnl' -newer "$WORK/tree" 2> /dev/null | sort | tail -1)
+  done_lines=0
+  if [[ -n $jf ]]; then
+    done_lines=$(grep -c '^D' "$jf" 2> /dev/null)
+    done_lines=${done_lines:-0}
+  fi
+  if ((done_lines >= 40)); then
+    break
+  fi
+  sleep 0.01
+done
+kill -9 "$rnm_pid" 2> /dev/null
+wait "$rnm_pid" 2> /dev/null
+bash "$RNM" --rollback last > "$WORK/kill.out" 2>&1
+assert_eq 0 "$?" "rollback after SIGKILL mid-run succeeds"
+assert_eq "$before_big" "$(snapshot)" "SIGKILL mid-run is fully undone"
+
+snap_before=$(snapshot)
+bash "$RNM" -d "$T" > "$WORK/d.out" 2>&1
+assert_eq 0 "$?" "deprecated -d still runs as a dry run"
+assert_contains "deprecated" "$(cat "$WORK/d.out")" "-d prints a deprecation warning"
+assert_eq "$snap_before" "$(snapshot)" "-d changed nothing"
+
+rm -rf -- "$T"
+mkdir -p -- "$T"
+printf 'x' > "$T/$(printf 'evil\nname.txt')"
+printf 'y' > "$T/$(printf 'esc\033[2Jname.txt')"
+bash "$RNM" -n "$T" > "$WORK/ctl.out" 2>&1
+rename_lines=$(grep -c '^\[rename\]' "$WORK/ctl.out")
+assert_eq 2 "$rename_lines" "control-character names are planned on one line each"
+assert_false "no raw escape byte reaches the output" grep -q $'\033' "$WORK/ctl.out"
+assert_contains "\$'" "$(cat "$WORK/ctl.out")" "newline name is shown quoted"
+
+test_finish

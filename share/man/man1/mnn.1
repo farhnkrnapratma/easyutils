@@ -1,0 +1,406 @@
+.TH MNN 1 "2026-11-12" "mnn 2.0.0" "User Commands"
+.SH NAME
+mnn \- update package managers from a regular account, optionally on a schedule
+.SH SYNOPSIS
+.B mnn
+.RI [ OPTIONS ] " [TARGET...]"
+.br
+.B mnn
+.RI [ OPTIONS ] " schedule " [ render | install | remove | status | list ]
+.br
+.B mnn
+.RI [ OPTIONS ] " notify test"
+.SH DESCRIPTION
+.B mnn
+updates the package managers it finds on this machine. It never runs as root.
+Targets that need privilege use
+.BR sudo " or " doas
+found in trusted system directories; they are skipped when no terminal is
+attached, because nobody could type the password.
+.PP
+Without targets,
+.B mnn
+selects every target that is available for this platform
+.RB ( auto ).
+.B mnn
+can also run configured jobs on a schedule: package updates, git or other
+version-control fetches and pulls, and rsync copies. See
+.BR SCHEDULE .
+.SH OPTIONS
+.TP
+.BR \-n ", " \-\-dry\-run
+Print each step that would run. Nothing is executed, no lock or log is created,
+and no state directory is written.
+.TP
+.BR \-v ", " \-\-verbose
+Show command output on the terminal. Output is always appended to the log.
+.TP
+.BR \-q ", " \-\-quiet
+Print only errors and the final summary.
+.TP
+.BR \-P ", " \-\-parallel
+Run user-level targets concurrently, bounded by
+.BR \-\-jobs .
+Every user-level target starts at once, up to the limit of
+.BR \-\-jobs ,
+and each row shows its own progress. Elevated targets run one after another,
+because a password prompt needs the terminal.
+.TP
+.BR \-j ", " \-\-jobs " " \fIN\fR
+Maximum concurrent targets with
+.BR \-\-parallel .
+.TP
+.BR \-s ", " \-\-skip " " \fINAME\fR
+Leave out a target from the selection, for example
+.BR "mnn \-s cargo" .
+Repeat the option, or separate names with commas, to skip several. An unknown
+name is a usage error.
+.TP
+.BI \-\-config " FILE"
+Read settings from
+.IR FILE .
+.TP
+.BI \-\-color " WHEN"
+.BR auto ", " always " or " never .
+.TP
+.B \-\-disable\-log
+Do not write log files.
+.TP
+.B \-\-list\-targets
+List known targets with the reason each one is or is not available.
+.TP
+.BR \-c ", " \-\-gen\-config
+Write a default configuration file. An existing file is never overwritten.
+.TP
+.BR \-i ", " \-\-install ", " \-r ", " \-\-reinstall
+Install or reinstall
+.B mnn
+into
+.I ~/.local/bin
+and its library into
+.IR ~/.local/share/archive\-tools/lib .
+.TP
+.BR \-u ", " \-\-update
+Update the installed copy from the checkout.
+.TP
+.BR \-x ", " \-\-uninstall
+Remove the installed copy.
+.TP
+.BR \-p ", " \-\-purge
+Uninstall and remove the configuration and logs.
+.TP
+.BI \-\-run\-job " NAME"
+Run one configured job now, non-interactively. Used by scheduled units.
+.TP
+.BI \-\-scheduler " NAME"
+Run a job in a loop that waits for the next due time. Used by service scripts
+for init systems without timers.
+.TP
+.B \-\-scheduler-all
+Run all enabled jobs from one scheduler loop. Used by the unified systemd
+service.
+.TP
+.BI \-\-backend " NAME"
+Scheduler backend for
+.BR schedule :
+.BR auto ", " systemd ", " cron ", " runit ", " openrc ", " dinit ", " sysvinit ", " launchd ", " schtasks .
+.TP
+.BI \-\-root " DIR"
+Stage system-level scheduler files under
+.IR DIR /etc
+instead of writing to the real system directories. Use it to review the files,
+or to install them later with root privileges.
+.TP
+.BI \-\-level " LEVEL"
+.B user
+(default) or
+.B system
+for systemd units.
+.TP
+.BR \-V ", " \-\-version
+Print the version.
+.TP
+.BR \-h ", " \-\-help
+Show help.
+.SH TARGETS
+Each step of a target is stopped after 2 hours by default. That catches a
+package manager that has hung on a slow or blocked network. A stopped step is
+reported as failed, and the run goes on with the next target. Set
+.B mnn.target.NAME.timeout
+to a number of seconds or a duration such as 30min to change the limit, or to
+0 to turn it off. A limit that is too short can stop an upgrade halfway, so
+raise it for targets that build from source.
+.PP
+Each target is detected only when its command is found in a trusted location
+and, for system-level commands, owned by root and not writable by group or
+others. Run
+.B mnn \-\-list\-targets
+to see the reason for each.
+.TP
+.B apt, dnf, yum, zypper, pacman, apk, xbps, emerge, eopkg, snap, rpm_ostree, transactional
+Linux distribution managers (system scope).
+.TP
+.B flatpak
+Updates user and system Flatpak installations when available. The system
+installation requires elevation, so it is skipped without a terminal.
+.TP
+.B pkg_freebsd, pkgin, pkg_add, port
+FreeBSD, NetBSD, OpenBSD and MacPorts (system scope).
+.TP
+.B pkg_termux
+Termux
+.BR pkg ,
+run without elevation.
+.TP
+.B brew, rustup, cargo, uv, pipx, bun, pnpm, npm, conda, soar, aur
+User-level managers. The cargo target runs
+.B cargo install\-update \-a
+when cargo\-update is installed, so only crates with a newer version are rebuilt.
+Without it, the target is skipped with a message, because rebuilding every crate
+on each run is slow and risky.
+.TP
+.B winget, scoop, choco, msys2
+Windows targets, used from a bash environment such as Git Bash or MSYS2.
+.TP
+.B nix
+Determinate Nix (system scope).
+.SH CONFIGURATION
+Settings are read from
+.I ~/.config/mnn/config.toml
+(or
+.BR XDG_CONFIG_HOME/mnn/config.toml ).
+The file is TOML 1.1. Keys are snake_case. Unknown keys, wrong types and
+invalid values are reported with a position and exit with status 78. Settings
+given on the command line override the file, and
+.BI MNN_CFG_ SECTION_KEY
+environment variables override the file.
+.PP
+.nf
+schema = 1
+
+[core]
+log = true
+log_retention = 14
+on_error = "continue"
+
+[mnn]
+targets = ["auto"]
+parallel = false
+jobs = 16
+elevate = "auto"
+
+[mnn.target.cargo]
+enabled = true
+args = ["\-\-locked"]
+timeout = "2h"
+.fi
+.PP
+Deprecated spellings are accepted with a warning:
+.B targets
+for
+.BR mnn.targets ,
+.B parallel
+for
+.BR mnn.parallel ,
+and
+.B disable\-log = true
+for
+.BR core.log = false .
+.SH SCHEDULE
+.B mnn schedule render
+prints the units or entries that would be installed.
+.B mnn schedule install
+writes and enables one
+.B mnn.service
+for all enabled systemd jobs. The service runs their schedules from one
+long-lived scheduler loop. Other backends write the cron block, a launchd agent,
+or runit or dinit user services, and enable them where the tool allows.
+launchd, runit, dinit and the non-systemd backends run
+.BR "mnn \-\-scheduler" ,
+a loop that waits for the next due time, because they have no timers.
+The systemd service evaluates each job's schedule, randomized delay, and
+persistent setting itself.
+On Windows, schtasks is run through
+.BR bash .
+System-level units and openrc or sysvinit services are rendered for you to
+install as root.
+.B mnn schedule remove
+undoes
+.BR install .
+.B mnn schedule status
+shows the last run of each job.
+.PP
+.nf
+[schedule]
+enable = true
+randomized_delay_sec = "10min"
+fixed_random_delay = true
+persistent = true
+
+[[job]]
+name = "updates"
+kind = "mnn"
+targets = ["uv", "cargo"]
+dates = "Mon,Thu 03:00"
+
+[[job]]
+name = "dotfiles"
+kind = "vcs"
+vcs = "git"
+path = "~/Projects/archive"
+operation = "pull"
+dates = "hourly"
+
+[[job]]
+name = "photos"
+kind = "rsync"
+source = "~/Pictures/"
+destination = "backup:/photos/"
+delete = false
+dates = "weekly"
+.fi
+.PP
+.B dates
+accepts
+.BR hourly ", " daily ", " weekly ", " monthly ", " yearly ,
+.BR HH:MM ,
+.BR "Mon,Thu 03:00" ,
+.BR "*\-*\-15 04:30" ,
+and a documented subset of the systemd
+.BR OnCalendar syntax .
+Monthly times use day of month and cron translates each form where it can.
+Any other value is rejected before anything is written.
+.PP
+Jobs run non-interactively: elevated targets are skipped and logged, and mnn
+never runs as root. A
+.B vcs
+job with
+.B operation = "pull"
+fast-forwards only, and is skipped with a message when the worktree is dirty.
+Git runs without hooks and without prompts. An
+.B rsync
+job runs without
+.B \-\-delete
+unless
+.B delete = true
+is set, and never accepts options that run commands or remove the source.
+.PP
+Notifications use
+.BR notify\-send ,
+D\-Bus through
+.BR gdbus ,
+.BR kdialog ,
+.BR osascript ,
+or
+.BR termux\-notification ,
+whichever is found first. Each job can turn success or failure notifications
+off with
+.BR notify.on_success " and " notify.on_failure .
+.SH CUSTOM TARGETS
+Your own package managers can be added with
+.BR [[mnn.custom]] .
+Each entry has a
+.BR name ,
+an optional
+.BR detect
+command (default: the name), and a
+.B command
+array that is run as given, without a shell. Custom targets are user-level and
+never use elevation. A custom name that matches a built-in target is an error.
+.PP
+.nf
+[[mnn.custom]]
+name = "mytool"
+detect = "mytool"
+command = ["mytool", "self-update"]
+.fi
+.SH DRY RUN
+With
+.BR \-n ,
+targets that have a read-only command run it and report how many lines it
+printed, for example
+.B apt\-get \-s \-y upgrade
+or
+.BR "port outdated" .
+The simulation runs as your own user and never uses sudo. Nothing is changed.
+.SH SNAPSHOTS
+Before each target runs, mnn records the installed packages it can list with a
+read-only command: brew, npm and pnpm (global), uv tools, pipx, cargo, rustup
+toolchains and user flatpaks. The records go to
+.IR ~/.local/state/mnn/snapshots/ YYYYMMDD\-HHMMSS\-PID /
+as one file per target, so a bad upgrade can be compared with the versions
+before it. Dry runs record nothing. Only the 20 most recent runs are kept. A
+failed listing is reported and does not stop the target.
+.PP
+.B mnn rollback
+.RI [ RUN ]
+prints, for the latest snapshot or the run named
+.IR RUN ,
+the command that installs each npm, uv, pipx or cargo package at the version it
+had in that snapshot, and only for packages whose version has changed since.
+Nothing is installed or changed; the commands are for you to run. brew, flatpak
+and rustup have no pin command and are listed for manual restore. A name or
+version that is not a plain command word is printed as not pinned.
+.SH STOPPING
+A first SIGINT, SIGTERM or SIGHUP asks mnn to stop. The step that is already
+running finishes, and no further step starts. A second signal exits at once.
+When systemd stops the scheduled service, only the mnn process receives the
+signal, so package managers are not killed in the middle of an update.
+.SH EXIT STATUS
+.TP
+.B 0
+Success, or nothing to do.
+.TP
+.B 1
+At least one target or job failed.
+.TP
+.B 2
+Usage error.
+.TP
+.B 78
+Configuration error.
+.TP
+.B 130
+Stopped on request (SIGINT, or SIGTERM from systemd) after the current step.
+.TP
+.B 143
+Terminated by SIGTERM.
+.SH FILES
+.TP
+.I ~/.config/mnn/config.toml
+Configuration.
+.TP
+.I ~/.local/state/mnn/mnn\-YYYYMMDD.log
+Daily log.
+.TP
+.I ~/.local/state/mnn/mnn.lock
+Lock that prevents two runs at once.
+.TP
+.I ~/.local/state/mnn/jobs/
+Last-run state for each scheduled job.
+.SH ENVIRONMENT
+.TP
+.B XDG_CONFIG_HOME, XDG_STATE_HOME, XDG_DATA_HOME
+Base directories.
+.TP
+.B NO_COLOR
+Disable colour.
+.TP
+.B TERMUX_VERSION
+Set on Termux; selects the Termux target.
+.TP
+.B NOTIFY_BACKEND
+Force a notification backend.
+.SH SEE ALSO
+.BR rnm (1),
+.BR run (1),
+.BR systemd.timer (5),
+.BR crontab (5)
+.SH BUGS
+Scheduled jobs cannot update elevated targets. Only systemd units are checked
+by systemd itself; the other backends are checked against fixtures and XML or
+syntax checks, not by running the real init system or scheduler.
+.PP
+Only Linux (Fedora) has been run for real. The macOS, MacPorts, FreeBSD,
+NetBSD, OpenBSD, Termux and Windows targets are checked against command shims
+and fixtures only, so their behaviour on those systems is not verified.

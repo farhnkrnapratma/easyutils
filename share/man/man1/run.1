@@ -1,0 +1,484 @@
+.TH RUN 1 "2026-10-24" "run" "User Commands"
+.SH NAME
+run \- run named project commands from a run.toml file
+.SH SYNOPSIS
+.B run
+.RI [ OPTIONS ] " TARGET " [ TARGET ...]
+.RB [ -- ]
+.RI [ ARGS ...]
+.br
+.B run
+.RB [ --list " | " --init ]
+.SH DESCRIPTION
+.B run
+looks for a file named
+.B run.toml
+in the current directory and then in each parent directory, and runs the
+commands it defines. Commands run through
+.B bash
+with the directory that holds
+.B run.toml
+as the working directory, so a target behaves the same from any subdirectory
+of the project.
+.PP
+A
+.I TARGET
+is either
+.I NAME
+for the default command of a block, or
+.I NAME.KEY
+for one of its other commands. For example, with
+.PP
+.RS
+.nf
+fmt { bun run fmt, check = bun run fmt:check }
+.fi
+.RE
+.PP
+.B run fmt
+runs
+.B bun run fmt
+and
+.B run fmt.check
+runs
+.BR "bun run fmt:check" .
+.PP
+Words after the first target that are themselves targets are run as well;
+the first word that is not a target, and everything after it, is appended to
+the command as
+.IR ARGS ,
+so
+.B run test tests/unit.test.ts
+appends the path to the
+.B test
+command. Use
+.B --
+to pass an argument that happens to match a target name.
+.PP
+Without a
+.IR TARGET ,
+.B run
+behaves like
+.BR "run --list" :
+it prints the variables of the nearest
+.B run.toml
+with their effective values and every target with its command.
+.PP
+Before a command starts,
+.B run
+prints it to standard error as
+.BR "$ " command ,
+with any
+.I ARGS
+appended, so redirected standard output only holds the output of the command.
+Every command runs through the same
+.B bash
+that runs
+.B run
+itself
+.RB ( "$BASH -c" ).
+.PP
+When exactly one command runs, it runs in the foreground with the terminal
+attached, and its exit status becomes the exit status of
+.BR run .
+When several commands run, either because several targets were given or
+because a target is a group, they run in parallel. Each output line is
+prefixed with its target name, the exit status of every command is reported,
+and
+.B run
+exits with the first non-zero status. Ctrl+C or
+.B SIGTERM
+stops every command, including the processes they started.
+.I ARGS
+are only accepted when exactly one command runs.
+.PP
+Running targets as root is refused.
+.B run.toml
+must be a regular file owned by the current user and not writable by group or
+others; symbolic links are refused, because the file decides which commands
+are executed.
+.SH RUN.TOML
+.B run.toml
+is a TOML 1.1 file with variables and targets. Comments start with
+.BR # .
+It is read by a built-in parser; no Python or other interpreter is needed.
+Variable names that change how commands run, such as
+.BR BASH_ENV ,
+.BR ENV ,
+.BR PATH ,
+.BR IFS ,
+.BR HOME ,
+and
+.BR LD_* ,
+are refused, both in
+.B run.toml
+and with
+.BR \-\-set .
+.TP
+.B NAME = "value"
+A top-level key sets a default environment variable for every command.
+.I NAME
+must be upper case
+.RI ( A-Z ,
+.IR 0-9 ,
+.IR _ ).
+A variable that is already set in the environment keeps its value, and
+.B --set
+overrides both, so
+.B PHASE_ENV=prod run dev
+and
+.B run -s PHASE_ENV=prod dev
+are equivalent.
+.TP
+.B [name]
+A table defines a target. Its
+.B default
+key is the default command of the target and must be present. Every other key
+is another command of the same target, run as
+.BR name.key .
+Keys use
+.IR a-z ,
+.IR 0-9 ,
+.B -
+and
+.BR _ .
+Commands are TOML strings. Literal strings in single quotes keep backslashes
+and double quotes as they are.
+.TP
+.B default = ["target", "target.key", ...]
+A list instead of a command runs the listed targets in parallel. A list may
+contain other lists; a target that appears more than once runs once.
+.PP
+Example:
+.PP
+.RS
+.nf
+PHASE_ENV = "dev"
+
+[dev]
+default = ["dev.web", "dev.api"]
+web = 'phase run --env $PHASE_ENV -- bun run --cwd apps/web dev'
+api = 'phase run --env $PHASE_ENV -- bun run --cwd apps/api dev'
+
+[lint]
+default = 'bun run lint'
+fix = 'bun run lint:fix'
+
+[fmt]
+default = 'bun run fmt'
+check = 'bun run fmt:check'
+
+[verify]
+default = ["lint", "fmt.check"]
+.fi
+.RE
+.SH OPTIONS
+.SS Running
+.TP
+.BR -n ", " --dry-run
+Print the variables and the commands that would run, without running them.
+.TP
+.BR -f ", " --file " " FILE
+Use
+.I FILE
+instead of searching for
+.BR run.toml .
+Commands run in the directory that holds
+.IR FILE .
+.TP
+.BR -s ", " --set " " NAME=VALUE
+Override a variable for this run. May be given more than once.
+.TP
+.B --disable-log
+Disable file logging.
+.TP
+.B --trust
+Trust the project file without asking, then run its commands. Without this
+option, a project file that is new or has changed since it was last trusted is
+shown with its commands, and
+.B run
+asks before it runs them. Without a terminal,
+.B run
+refuses such a file unless
+.B --trust
+is given. Trust is kept in
+.I ~/.local/state/run/trusted
+as a hash of the file content and its path, so editing the file asks again.
+Dry runs and listings never ask.
+.SS Project
+.TP
+.BR -l ", " --list
+List the variables, with their effective values, and every target with its
+command. This is also what
+.B run
+does when no
+.I TARGET
+is given.
+.TP
+.B --targets
+Print every target and its command separated by a tab, one per line. Shell
+completions use this; it prints nothing when no
+.B run.toml
+is found.
+.TP
+.B --init
+Create a starter
+.B run.toml
+in the current directory. An existing file is left unchanged.
+.SS Maintenance
+.TP
+.BR --install-completions " " MODE
+Install or update completions for
+.BR bash ,
+.BR fish ,
+.BR zsh ,
+.BR nu ,
+.BR all ,
+or
+.BR detect .
+The default is
+.BR detect ,
+which installs completions only for shells whose binaries are detected on the
+system. Explicit shell modes and
+.B all
+install the requested completion files even if the shell binary is not present.
+When used without another maintenance action, this option installs only the
+selected completion files.
+.TP
+.BR -i ", " --install
+Install the binary, man page, and selected shell completions, and generate the
+configuration file. Existing files are left unchanged.
+.TP
+.BR -r ", " --reinstall
+Replace the installed binary, man page, and selected shell completions with the
+current files.
+.TP
+.BR -u ", " --update
+Update the installed binary, man page, and selected shell completions only when
+the source and destination differ. The comparison uses
+.B cmp
+before writing, so unchanged files are skipped without copying.
+.PP
+.RS
+Run from a checkout, for example
+.IR scripts/run/run.sh ,
+the options
+.BR --install ,
+.BR --reinstall ,
+and
+.B --update
+record the checkout's absolute path in
+.IR ~/.local/share/run/source .
+The installed
+.B run
+then reads that file, so
+.B "run --update"
+and
+.B "run --reinstall"
+copy the current files from the checkout without running the checkout's script.
+The checkout must be owned by the current user and not writable by group or
+others, and must still contain
+.I run.sh
+and
+.IR man/run.1 .
+When no checkout is known,
+.B --update
+and
+.B --reinstall
+stop with an error instead of comparing the installed copy with itself.
+.B --uninstall
+and
+.B --purge
+remove the record.
+.RE
+.TP
+.BR -x ", " --uninstall
+Remove the installed binary, man page, and all known shell completions.
+.TP
+.BR -p ", " --purge
+Remove the installed binary, man page, all known shell completions, and
+configuration file.
+.TP
+.BR -c ", " --gen-config
+Generate a default configuration file and exit.
+.SS Help
+.TP
+.BR -h ", " --help
+Show this manual page.
+.SH INSTALL PATHS
+.TP
+.B Binary
+.I ~/.local/bin/run
+.TP
+.B Man page
+.I ~/.local/share/man/man1/run.1
+.TP
+.B Source record
+.I ~/.local/share/run/source
+.SH CONFIGURATION
+The configuration file is stored at:
+.PP
+.I ~/.config/run/config.toml
+.PP
+The file is TOML 1.1 and uses the same schema as mnn and rnm. Settings:
+.TP
+.B core.log
+.RB ( true " or " false ).
+Enables or disables file logging. The default is
+.BR true .
+.TP
+.B core.on_error
+.RB ( continue " or " stop ).
+What a parallel group does when one command fails. The default is
+.BR continue .
+.PP
+.nf
+schema = 1
+
+[core]
+log = true
+on_error = "continue"
+.fi
+.PP
+.B --gen-config
+writes this file. The legacy top-level key
+.B disable\-log
+is still accepted with a deprecation warning.
+.PP
+Comments start with
+.BR # .
+A configuration file with an unknown key or an invalid value exits with status 78
+when a target runs.
+.BR \-\-install ,
+.BR \-\-uninstall ,
+.BR \-\-purge ,
+.BR \-\-gen\-config ,
+and
+.B \-\-help
+do not read it, so a broken file never blocks removing run.
+A log directory that cannot be used is reported as a warning, and the run
+continues without a log.
+.SH LOGS
+Each run that executes or installs something appends a header, the commands it
+ran, and the exit status to
+.IR ~/.local/state/run/run-YYYYMMDD.log .
+Command output is not logged.
+.BR --list ,
+.B --targets
+and
+.B --help
+do not write logs.
+.SH COMPLETIONS
+Shell completions are installed to:
+.TP
+.I ~/.local/share/bash-completion/completions/run
+.TP
+.I ~/.local/share/fish/vendor_completions.d/run.fish
+.TP
+.I ~/.local/share/zsh/site-functions/_run
+.TP
+.I ~/.config/nushell/completions/run.nu
+.PP
+Target names and their commands are read from the nearest
+.B run.toml
+(or the file given with
+.BR --file )
+through
+.BR "run --targets" ,
+so completions always match the current project.
+.PP
+Bash, fish, and zsh paths respect
+.BR XDG_DATA_HOME .
+Nushell completions respect
+.BR XDG_CONFIG_HOME .
+.SH REQUIREMENTS
+.B run
+requires
+.B bash
+4.4 or newer. It exits with an error when started through
+.BR sh ,
+.BR zsh ,
+another shell, or bash in POSIX mode.
+.SH ENVIRONMENT
+.TP
+.B XDG_CONFIG_HOME
+Base directory for configuration and Nushell completion installation (defaults
+to
+.IR ~/.config ).
+Must be absolute when set.
+.TP
+.B XDG_DATA_HOME
+Base directory for man page and bash, fish, and zsh completion installation
+(defaults to
+.IR ~/.local/share ).
+Must be absolute when set.
+.TP
+.B XDG_STATE_HOME
+Base directory for logs (defaults to
+.IR ~/.local/state ).
+Must be absolute when set.
+.TP
+.B NO_COLOR
+Disable colored output when set.
+.TP
+.B RUN_SOURCE_DIR
+Optional absolute path to the source tree containing
+.IR man/
+and
+.IR completions/
+when running maintenance from an installed binary without an adjacent bundle.
+It takes precedence over the checkout recorded in
+.IR ~/.local/share/run/source ,
+and its
+.I run.sh
+is also used as the binary to install.
+.SH EXIT STATUS
+The exit status of the command when one command runs; the first non-zero exit
+status when several run;
+.B 1
+for configuration and runtime errors;
+.B 2
+for usage errors such as an unknown target or option;
+.B 130
+after Ctrl+C.
+.SH EXAMPLES
+.PP
+.RS
+run
+.RE
+.PP
+.RS
+run fmt
+.RE
+.PP
+.RS
+run fmt.check
+.RE
+.PP
+.RS
+run dev.web --host
+.RE
+.PP
+.RS
+run dev.web dev.api
+.RE
+.PP
+.RS
+run -s PHASE_ENV=prod dev.admin
+.RE
+.PP
+.RS
+run -n verify
+.RE
+.PP
+.RS
+run --list
+.RE
+.PP
+.RS
+run --install
+.RE
+.PP
+.RS
+run --update --install-completions=all
+.RE

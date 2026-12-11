@@ -1,0 +1,8 @@
+node_modules/
+graphify-out/
+dist/
+result
+result-*
+.claude/skills/
+.agents/skills/
+.claude/settings.local.json

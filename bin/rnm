@@ -1,0 +1,820 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2034,SC2209
+if [ -z "${BASH_VERSION:-}" ]; then
+  printf '%s: bash 4.4 or newer is required; run it with bash\n' "rnm" >&2
+  exit 1
+fi
+if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4))); then
+  printf '%s: bash 4.4 or newer is required (found %s)\n' "rnm" "$BASH_VERSION" >&2
+  exit 1
+fi
+set -Eeuo pipefail
+export LC_ALL=C
+
+RNM_VERSION=2.0.0
+TOOL=rnm
+if [[ $(id -u) == 0 ]]; then
+  printf 'rnm: refusing to run as root\n' >&2
+  exit 1
+fi
+SCRIPT_PATH=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/${BASH_SOURCE[0]##*/}
+SCRIPT_DIR=${SCRIPT_PATH%/*}
+
+_rnm_find_lib()
+{
+  local cand
+  for cand in "$SCRIPT_DIR/../lib" "${XDG_DATA_HOME:-$HOME/.local/share}/archive-tools/lib"; do
+    if [[ -f $cand/tool.sh && -f $cand/toml.sh && -f $cand/config.sh && -f $cand/rnm-core.sh && -f $cand/journal.sh ]]; then
+      RNM_LIB=$(cd -- "$cand" && pwd -P)
+      return 0
+    fi
+  done
+  printf 'rnm: library not found\n' >&2
+  exit 1
+}
+_rnm_find_lib
+for _rnm_lib_file in tool toml config rnm-core journal; do
+  # shellcheck source=/dev/null
+  source -- "$RNM_LIB/$_rnm_lib_file.sh"
+done
+
+XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}
+XDG_STATE_HOME=${XDG_STATE_HOME:-$HOME/.local/state}
+XDG_DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
+RNM_CONFIG=$XDG_CONFIG_HOME/rnm/config.toml
+RNM_STATE_DIR=$XDG_STATE_HOME/rnm
+RNM_JOURNAL_DIR=$RNM_STATE_DIR/journal
+RNM_BIN_DIR=$HOME/.local/bin
+RNM_DATA_DIR=$XDG_DATA_HOME/archive-tools
+RNM_LIB_INSTALL=$RNM_DATA_DIR/lib
+
+ACTION=run
+DRY_RUN=0
+COLOR_MODE=auto
+CLI_STYLE=
+ROLLBACK_ID=
+ROLLBACK_SET=0
+TARGET=
+FORCE=0
+STOP=0
+RNM_STYLE=kebab
+RNM_ON_ERROR=continue
+RNM_KEEP=20
+RNM_LOG_ENABLED=1
+RNM_LOG_RETENTION=14
+RNM_EXCLUDE=('.*' 'LICENSE*' 'README*')
+RNM_INCLUDE=()
+
+cfg_define schema int 1
+cfg_define core.log bool true
+cfg_define core.log_retention int 14
+cfg_define core.color enum auto auto always never
+cfg_define core.on_error enum continue continue stop
+cfg_define rnm.case enum kebab kebab snake camel pascal screaming_snake kebab-case snake-case camel-case pascal-case screaming-snake-case
+cfg_define rnm.filter.exclude strarray '.* LICENSE* README*'
+cfg_define rnm.filter.include strarray ''
+cfg_define rnm.history.keep int 20
+cfg_alias case rnm.case
+cfg_alias exclude rnm.filter.exclude
+cfg_alias include rnm.filter.include
+cfg_alias disable-log core.log 1
+CFG_ENV_PREFIX=RNM_CFG
+
+usage()
+{
+  cat << USAGE
+Usage: rnm [OPTIONS] DIRECTORY
+       rnm --rollback [ID|last] [-n]
+       rnm --history
+
+Rename files and directories under DIRECTORY to one case style. Entries are
+renamed deepest first, so every planned path stays valid. Each run records a
+journal that --rollback uses to restore the original names.
+
+Case styles (default kebab):
+  --kebab-case  --snake-case  --camel-case  --pascal-case  --screaming-snake-case
+
+Options:
+  -n, --dry-run        print the plan and change nothing
+      --rollback [ID]  restore a previous run (default: last)
+      --history        list recorded runs
+      --force          with --rollback, restore even when identities differ
+      --disable-log    do not write log files
+      --config FILE    read settings from FILE
+  -c, --gen-config     write a default config (never overwrites)
+  -i, --install        install rnm and its library into ~/.local
+  -r, --reinstall      reinstall rnm
+  -u, --update         update the installed copy from this checkout
+  -x, --uninstall      remove the installed rnm
+  -p, --purge          uninstall and remove config, journals and logs
+  -V, --version        print the version
+  -h, --help           show this help
+
+Exit status: 0 success, 1 failure or conflict, 2 usage error, 78 config error,
+130 interrupted by SIGINT, 143 terminated by SIGTERM.
+USAGE
+}
+
+_rnm_set_action()
+{
+  if [[ $ACTION != run ]]; then
+    usage_die "only one action may be given"
+  fi
+  ACTION=$1
+}
+
+_rnm_parse_args()
+{
+  local -a args=()
+  local i=0 arg
+  tool_parse_bundled args "$@"
+  while ((i < ${#args[@]})); do
+    arg=${args[i]}
+    case $arg in
+      -n | --dry-run) DRY_RUN=1 ;;
+      -d)
+        printf 'rnm: warning: -d is deprecated, use -n or --dry-run\n' >&2
+        DRY_RUN=1
+        ;;
+      --kebab-case) CLI_STYLE=kebab ;;
+      --snake-case) CLI_STYLE=snake ;;
+      --camel-case) CLI_STYLE=camel ;;
+      --pascal-case) CLI_STYLE=pascal ;;
+      --screaming-snake-case) CLI_STYLE=screaming_snake ;;
+      --rollback)
+        _rnm_set_action rollback
+        if [[ ${args[i + 1]-} != -* && -n ${args[i + 1]-} ]]; then
+          i=$((i + 1))
+          ROLLBACK_ID=${args[i]}
+        fi
+        ;;
+      --history) _rnm_set_action history ;;
+      --force) FORCE=1 ;;
+      --disable-log) RNM_LOG_ENABLED=0 ;;
+      --config)
+        i=$((i + 1))
+        [[ -n ${args[i]-} ]] || usage_die "--config needs a file"
+        RNM_CONFIG=${args[i]}
+        ;;
+      --color)
+        i=$((i + 1))
+        case ${args[i]-} in
+          auto | always | never) COLOR_MODE=${args[i]} ;;
+          *) usage_die "--color must be auto, always or never" ;;
+        esac
+        ;;
+      -c | --gen-config) _rnm_set_action gen-config ;;
+      -i | --install) _rnm_set_action install ;;
+      -r | --reinstall) _rnm_set_action reinstall ;;
+      -u | --update) _rnm_set_action update ;;
+      -x | --uninstall) _rnm_set_action uninstall ;;
+      -p | --purge) _rnm_set_action purge ;;
+      -V | --version)
+        printf 'rnm %s\n' "$RNM_VERSION"
+        exit 0
+        ;;
+      -h | --help)
+        usage
+        exit 0
+        ;;
+      --)
+        i=$((i + 1))
+        if ((i < ${#args[@]})); then
+          TARGET=${args[i]}
+        fi
+        ;;
+      -*) usage_die "unknown option: $arg" ;;
+      *)
+        if [[ -n $TARGET ]]; then
+          usage_die "only one directory may be given"
+        fi
+        TARGET=$arg
+        ;;
+    esac
+    i=$((i + 1))
+  done
+}
+
+_rnm_load_config()
+{
+  local value
+  if [[ ! -e $RNM_CONFIG ]]; then
+    return 0
+  fi
+  if ! cfg_load "$RNM_CONFIG"; then
+    config_die "$CFG_ERROR"
+  fi
+  local w
+  for w in "${CFG_WARNINGS[@]}"; do
+    log_warn "$w"
+  done
+  cfg_get value rnm.case
+  RNM_STYLE=$value
+  cfg_list_get RNM_EXCLUDE rnm.filter.exclude
+  cfg_list_get RNM_INCLUDE rnm.filter.include
+  cfg_get RNM_KEEP rnm.history.keep
+  cfg_get RNM_ON_ERROR core.on_error
+  if cfg_has_file_value core.log; then
+    cfg_get value core.log
+    if [[ $value == true ]]; then RNM_LOG_ENABLED=1; else RNM_LOG_ENABLED=0; fi
+  fi
+  cfg_get RNM_LOG_RETENTION core.log_retention
+}
+
+_rnm_normalize_style()
+{
+  case $1 in
+    kebab | kebab-case) _RNM_STYLE_N=kebab ;;
+    snake | snake-case) _RNM_STYLE_N=snake ;;
+    camel | camel-case) _RNM_STYLE_N=camel ;;
+    pascal | pascal-case) _RNM_STYLE_N=pascal ;;
+    screaming_snake | screaming-snake-case | screaming_snake_case) _RNM_STYLE_N=screaming_snake ;;
+    *) usage_die "unknown case style: $1" ;;
+  esac
+}
+
+_rnm_identity()
+{
+  local path=$1
+  _RNM_IDENT=$(stat -c '%d:%i' -- "$path" 2> /dev/null || stat -f '%d:%i' -- "$path" 2> /dev/null) || _RNM_IDENT=
+}
+
+_rnm_exists()
+{
+  [[ -e $1 || -L $1 ]]
+}
+
+_rnm_path_excluded()
+{
+  local rel=$1 part
+  local -a parts
+  IFS=/ read -r -a parts <<< "$rel"
+  for part in "${parts[@]}"; do
+    if _rnm_excluded "$part"; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+_rnm_collect()
+{
+  local root=$1 rec id type path rel depth rest tmp_list root_dev
+  local -a ids=() types=() paths=()
+  root_dev=$(stat -c '%d' -- "$root" 2> /dev/null || stat -f '%d' -- "$root")
+  tmp_list=$(mktemp "${TMPDIR:-/tmp}/rnm-list.XXXXXX")
+  if ! find "$root" -xdev -mindepth 1 -printf '%D:%i\t%y\t%p\0' > "$tmp_list" 2> /dev/null; then
+    if ! find "$root" -xdev -mindepth 1 -print0 > "$tmp_list" 2> /dev/null; then
+      rm -f -- "$tmp_list"
+      die "cannot list $root"
+    fi
+    local plain=1
+  fi
+  _RNM_ENTRY_DEPTH=()
+  _RNM_ENTRY_TYPE=()
+  _RNM_ENTRY_ID=()
+  _RNM_ENTRY_PATH=()
+  while IFS= read -r -d '' rec; do
+    if [[ -z ${plain-} ]]; then
+      id=${rec%%$'\t'*}
+      rest=${rec#*$'\t'}
+      type=${rest%%$'\t'*}
+      path=${rest#*$'\t'}
+    else
+      path=$rec
+      _rnm_identity "$path"
+      id=$_RNM_IDENT
+      if [[ -L $path ]]; then
+        type=l
+      elif [[ -d $path ]]; then
+        type=d
+      else
+        type=f
+      fi
+    fi
+    rel=${path#"$root"/}
+    if _rnm_path_excluded "$rel"; then
+      continue
+    fi
+    if [[ ${id%%:*} != "$root_dev" ]]; then
+      continue
+    fi
+    depth=${path//[!\/]/}
+    _RNM_ENTRY_DEPTH+=("${#depth}")
+    _RNM_ENTRY_TYPE+=("$type")
+    _RNM_ENTRY_ID+=("$id")
+    _RNM_ENTRY_PATH+=("$path")
+  done < "$tmp_list"
+  rm -f -- "$tmp_list"
+}
+
+_rnm_plan()
+{
+  local root=$1 style=$2
+  local -A planned=()
+  local -A by_depth=()
+  local -a levels=()
+  local i d idx type id path name parent new base ext cand key n suffix kind tmp seq=0 src_ident
+  PLAN_KIND=()
+  PLAN_SRC=()
+  PLAN_DST=()
+  PLAN_TMP=()
+  PLAN_INO=()
+  _rnm_collect "$root" || return 1
+  local max=0
+  for ((i = 0; i < ${#_RNM_ENTRY_PATH[@]}; i++)); do
+    d=${_RNM_ENTRY_DEPTH[i]}
+    by_depth[$d]+="$i "
+    if ((d > max)); then
+      max=$d
+    fi
+  done
+  for ((d = max; d >= 1; d--)); do
+    [[ -n ${by_depth[$d]-} ]] || continue
+    for idx in ${by_depth[$d]}; do
+      type=${_RNM_ENTRY_TYPE[idx]}
+      id=${_RNM_ENTRY_ID[idx]}
+      path=${_RNM_ENTRY_PATH[idx]}
+      name=${path##*/}
+      parent=${path%/*}
+      case $type in
+        f) _rnm_new_name "$style" "$name" file || continue ;;
+        *) _rnm_new_name "$style" "$name" dir || continue ;;
+      esac
+      new=$_RNM_NEWNAME
+      base=$_RNM_BASE
+      ext=$_RNM_EXT
+      if [[ $new == "$name" ]]; then
+        continue
+      fi
+      src_ident=$id
+      n=0
+      suffix=
+      kind=rename
+      while :; do
+        cand=$parent/$base$suffix$ext
+        key=${cand,,}
+        if [[ -n ${planned[$key]+x} ]]; then
+          n=$((n + 1))
+          suffix="-$n"
+          continue
+        fi
+        if _rnm_exists "$cand"; then
+          _rnm_identity "$cand"
+          if [[ -n $src_ident && $_RNM_IDENT == "$src_ident" ]]; then
+            kind=case
+            break
+          fi
+          n=$((n + 1))
+          suffix="-$n"
+          continue
+        fi
+        break
+      done
+      planned[$key]=1
+      seq=$((seq + 1))
+      tmp=
+      if [[ $kind == case ]]; then
+        tmp=$parent/.rnm-tmp.$seq.$$
+        if _rnm_exists "$tmp"; then
+          die "temporary name already exists: $tmp"
+        fi
+      fi
+      PLAN_KIND[seq]=$kind
+      PLAN_SRC[seq]=$path
+      PLAN_DST[seq]=$cand
+      PLAN_TMP[seq]=$tmp
+      PLAN_INO[seq]=$src_ident
+    done
+  done
+  PLAN_COUNT=$seq
+}
+
+_rnm_show()
+{
+  if [[ $1 == *[[:cntrl:]]* ]]; then
+    printf -v _RNM_SHOWN '%q' "$1"
+  else
+    _RNM_SHOWN=$1
+  fi
+}
+
+_rnm_disp()
+{
+  _rnm_show "$1"
+  printf '%s' "$_RNM_SHOWN"
+}
+
+_rnm_print_plan()
+{
+  local seq src dst
+  for ((seq = 1; seq <= PLAN_COUNT; seq++)); do
+    _rnm_show "${PLAN_SRC[seq]}"
+    src=$_RNM_SHOWN
+    _rnm_show "${PLAN_DST[seq]}"
+    dst=$_RNM_SHOWN
+    if [[ ${PLAN_KIND[seq]} == case ]]; then
+      printf '[case]   %s -> %s\n' "$src" "$dst"
+    else
+      printf '[rename] %s -> %s\n' "$src" "$dst"
+    fi
+  done
+}
+
+_rnm_write_journal_header()
+{
+  journal_put RNMJ 1 "$_RNM_RUN_ID" "$(date +%s)" "$TARGET" "$RNM_STYLE_RESOLVED"
+  local seq
+  for ((seq = 1; seq <= PLAN_COUNT; seq++)); do
+    journal_put P "$seq" "${PLAN_KIND[seq]}" "${PLAN_SRC[seq]}" "${PLAN_DST[seq]}" "${PLAN_TMP[seq]}" "${PLAN_INO[seq]}"
+  done
+  journal_sync
+}
+
+_rnm_run_steps()
+{
+  local seq done_count=0 failed=0 rc
+  for ((seq = 1; seq <= PLAN_COUNT; seq++)); do
+    if ((STOP)); then
+      break
+    fi
+    if [[ ${PLAN_KIND[seq]} == case ]]; then
+      journal_put S "$seq"
+      if ! mv -- "${PLAN_SRC[seq]}" "${PLAN_TMP[seq]}" 2> /dev/null; then
+        log_error "cannot rename $(_rnm_disp "${PLAN_SRC[seq]}")"
+        failed=$((failed + 1))
+        [[ $RNM_ON_ERROR == stop ]] && break
+        continue
+      fi
+      journal_put T "$seq"
+      if ! mv -- "${PLAN_TMP[seq]}" "${PLAN_DST[seq]}" 2> /dev/null; then
+        log_error "cannot rename $(_rnm_disp "${PLAN_TMP[seq]}") to $(_rnm_disp "${PLAN_DST[seq]}")"
+        failed=$((failed + 1))
+        [[ $RNM_ON_ERROR == stop ]] && break
+        continue
+      fi
+    else
+      if _rnm_exists "${PLAN_DST[seq]}"; then
+        log_error "destination appeared, not overwriting: $(_rnm_disp "${PLAN_DST[seq]}")"
+        failed=$((failed + 1))
+        [[ $RNM_ON_ERROR == stop ]] && break
+        continue
+      fi
+      journal_put S "$seq"
+      if ! mv -n -- "${PLAN_SRC[seq]}" "${PLAN_DST[seq]}" 2> /dev/null || _rnm_exists "${PLAN_SRC[seq]}"; then
+        log_error "cannot rename $(_rnm_disp "${PLAN_SRC[seq]}")"
+        failed=$((failed + 1))
+        [[ $RNM_ON_ERROR == stop ]] && break
+        continue
+      fi
+    fi
+    journal_put D "$seq"
+    done_count=$((done_count + 1))
+    if ((done_count % 200 == 0)); then
+      journal_sync
+    fi
+  done
+  _RNM_DONE=$done_count
+  _RNM_FAILED=$failed
+  rc=0
+  if ((STOP)); then
+    rc=130
+  elif ((failed)); then
+    rc=1
+  fi
+  return "$rc"
+}
+
+_rnm_on_signal()
+{
+  STOP=1
+}
+
+_rnm_open_journal_dir()
+{
+  tool_ensure_private_dir "$XDG_STATE_HOME"
+  tool_ensure_private_dir "$RNM_STATE_DIR"
+  tool_ensure_private_dir "$RNM_JOURNAL_DIR"
+}
+
+_rnm_prune_journals()
+{
+  local -a all=()
+  local f
+  shopt -s nullglob
+  all=("$RNM_JOURNAL_DIR"/*.jnl)
+  shopt -u nullglob
+  local count=${#all[@]}
+  if ((count > RNM_KEEP)); then
+    local drop=$((count - RNM_KEEP))
+    for ((i = 0; i < drop; i++)); do
+      rm -f -- "${all[i]}"
+    done
+  fi
+}
+
+_rnm_run()
+{
+  local root
+  if [[ -z $TARGET ]]; then
+    usage_die "a directory is required"
+  fi
+  if [[ ! -d $TARGET ]]; then
+    die "not a directory: $TARGET"
+  fi
+  root=$(cd -- "$TARGET" && pwd -P)
+  case $root in
+    / | "$(cd -- "$HOME" && pwd -P)") die "refusing to rename inside $root" ;;
+  esac
+  if ((DRY_RUN == 0)); then
+    _rnm_open_journal_dir
+    tool_lock "$RNM_STATE_DIR/rnm.lock"
+  fi
+  RNM_STYLE_RESOLVED=$RNM_STYLE
+  if [[ -n $CLI_STYLE ]]; then
+    RNM_STYLE_RESOLVED=$CLI_STYLE
+  fi
+  _rnm_normalize_style "$RNM_STYLE_RESOLVED"
+  local style=$_RNM_STYLE_N
+  RNM_STYLE_RESOLVED=$style
+  log_info "scanning $root"
+  _rnm_plan "$root" "$style" || die "planning failed"
+  if ((PLAN_COUNT == 0)); then
+    log_ok "nothing to rename"
+    return 0
+  fi
+  _rnm_print_plan
+  if ((DRY_RUN)); then
+    log_info "dry run: $PLAN_COUNT rename(s) planned, nothing changed"
+    return 0
+  fi
+  _RNM_RUN_ID=$(date +%Y%m%d-%H%M%S)-$$
+  if ((RNM_LOG_ENABLED)); then
+    TOOL_LOGFILE=$RNM_STATE_DIR/rnm-$(date +%Y%m%d).log
+    (umask 077 && : >> "$TOOL_LOGFILE")
+  fi
+  journal_open_new "$RNM_JOURNAL_DIR" || die "cannot open journal in $RNM_JOURNAL_DIR"
+  trap '_rnm_on_signal' INT TERM HUP
+  trap tool_cleanup EXIT
+  _rnm_write_journal_header
+  local rc=0
+  _rnm_run_steps || rc=$?
+  journal_put E "$rc"
+  journal_sync
+  journal_close
+  if ((rc == 130)); then
+    log_warn "interrupted after $_RNM_DONE of $PLAN_COUNT; undo with: rnm --rollback $_RNM_RUN_ID"
+    exit 130
+  fi
+  log_info "journal $_RNM_RUN_ID: $_RNM_DONE renamed, $_RNM_FAILED failed"
+  _rnm_prune_journals
+  return "$rc"
+}
+
+_rnm_history()
+{
+  local f id status
+  local -a files=()
+  shopt -s nullglob
+  files=("$RNM_JOURNAL_DIR"/*.jnl)
+  shopt -u nullglob
+  if ((${#files[@]} == 0)); then
+    log_info "no recorded runs"
+    return 0
+  fi
+  for f in "${files[@]}"; do
+    if journal_read "$f"; then
+      id=$(basename -- "$f" .jnl)
+      status=${JOURNAL_FOOTER:-incomplete}
+      printf '%s  %-22s %5d step(s)  %s\n' "$id" "${JOURNAL_HEADER[3]}" "${#JOURNAL_ORDER[@]}" "$status"
+    fi
+  done
+}
+
+_rnm_resolve_journal()
+{
+  local f id
+  local -a files=()
+  shopt -s nullglob
+  files=("$RNM_JOURNAL_DIR"/*.jnl)
+  shopt -u nullglob
+  if [[ -z $ROLLBACK_ID || $ROLLBACK_ID == last ]]; then
+    if ((${#files[@]} == 0)); then
+      die "no recorded runs to roll back"
+    fi
+    _RNM_JOURNAL=${files[${#files[@]} - 1]}
+    return 0
+  fi
+  for f in "${files[@]}"; do
+    id=$(basename -- "$f" .jnl)
+    if [[ $id == "$ROLLBACK_ID" || $id == *"$ROLLBACK_ID" ]]; then
+      _RNM_JOURNAL=$f
+      return 0
+    fi
+  done
+  die "no recorded run matches: $ROLLBACK_ID"
+}
+
+_rnm_rollback()
+{
+  local seq src dst tmp kind ino ident srcx dstx tmpx outcome shown_dst conflicts=0 restored=0 already=0 ok
+  _rnm_resolve_journal
+  if ! journal_read "$_RNM_JOURNAL"; then
+    die "$JOURNAL_ERROR"
+  fi
+  local root=${JOURNAL_HEADER[3]}
+  log_info "rolling back ${JOURNAL_HEADER[2]} in $root"
+  if ((DRY_RUN == 0)); then
+    tool_lock "$RNM_STATE_DIR/rnm.lock"
+    journal_open_append "$_RNM_JOURNAL" || die "cannot open journal: $_RNM_JOURNAL"
+  fi
+  local i
+  for ((i = ${#JOURNAL_ORDER[@]} - 1; i >= 0; i--)); do
+    seq=${JOURNAL_ORDER[i]}
+    kind=${JOURNAL_KIND[seq]}
+    src=${JOURNAL_SRC[seq]}
+    dst=${JOURNAL_DST[seq]}
+    tmp=${JOURNAL_TMP[seq]}
+    ino=${JOURNAL_INO[seq]}
+    srcx=0
+    dstx=0
+    tmpx=0
+    _rnm_exists "$src" && srcx=1
+    _rnm_exists "$dst" && dstx=1
+    if [[ -n $tmp ]]; then
+      _rnm_exists "$tmp" && tmpx=1
+    fi
+    outcome=
+    if [[ $kind == case ]]; then
+      if ((tmpx && !dstx && !srcx)); then
+        outcome=move-tmp
+      elif ((dstx && !srcx && !tmpx)); then
+        outcome=move-dst
+      elif ((srcx && !dstx && !tmpx)); then
+        outcome=original
+      fi
+    else
+      if ((dstx && !srcx)); then
+        outcome=move-dst
+      elif ((srcx && !dstx)); then
+        outcome=original
+      fi
+    fi
+    if [[ $outcome == move-dst || $outcome == move-tmp ]]; then
+      _rnm_identity "$([[ $outcome == move-tmp ]] && echo "$tmp" || echo "$dst")"
+      ident=$_RNM_IDENT
+      if [[ $ident != "$ino" ]] && ((FORCE == 0)); then
+        log_error "identity changed, not restoring: $(_rnm_disp "$dst")"
+        outcome=conflict-identity
+      fi
+    fi
+    case $outcome in
+      original)
+        already=$((already + 1))
+        ;;
+      move-dst | move-tmp)
+        if ((DRY_RUN)); then
+          _rnm_show "$dst"
+          shown_dst=$_RNM_SHOWN
+          _rnm_show "$src"
+          printf '[restore] %s -> %s\n' "$shown_dst" "$_RNM_SHOWN"
+          restored=$((restored + 1))
+          continue
+        fi
+        ok=1
+        if [[ $outcome == move-tmp ]]; then
+          mv -- "$tmp" "$src" 2> /dev/null || ok=0
+        else
+          mv -- "$dst" "$src" 2> /dev/null || ok=0
+        fi
+        if ((ok)); then
+          restored=$((restored + 1))
+          journal_put R "$seq" restored
+        else
+          log_error "cannot restore $(_rnm_disp "$src")"
+          conflicts=$((conflicts + 1))
+          journal_put R "$seq" failed
+        fi
+        ;;
+      *)
+        if [[ -z $outcome ]]; then
+          if ((srcx && dstx)); then
+            outcome=conflict-both
+          else
+            outcome=conflict-missing
+          fi
+        fi
+        log_error "conflict ($outcome): $(_rnm_disp "$src")"
+        conflicts=$((conflicts + 1))
+        ;;
+    esac
+  done
+  if ((DRY_RUN)); then
+    log_info "dry run: $restored would be restored, $already already original, $conflicts conflict(s)"
+    return $((conflicts > 0))
+  fi
+  journal_put X "$conflicts"
+  journal_sync
+  exec {_JOURNAL_FD}>&-
+  log_info "rollback: $restored restored, $already already original, $conflicts conflict(s)"
+  ((conflicts == 0))
+}
+
+_rnm_gen_config()
+{
+  if [[ -L $RNM_CONFIG ]]; then
+    die "refusing to overwrite symlink: $RNM_CONFIG"
+  fi
+  if [[ -e $RNM_CONFIG ]]; then
+    die "config already exists, not overwriting: $RNM_CONFIG"
+  fi
+  if ((DRY_RUN)); then
+    log_dry "write default config to $RNM_CONFIG"
+    return 0
+  fi
+  local dir=${RNM_CONFIG%/*} tmp
+  tool_ensure_private_dir "$XDG_CONFIG_HOME"
+  tool_ensure_private_dir "$dir"
+  tool_mktemp "$dir"
+  tmp=$_TOOL_TMP_OUT
+  cat > "$tmp" << 'CONFIG'
+schema = 1
+
+[core]
+log = true
+log_retention = 14
+on_error = "continue"
+
+[rnm]
+case = "kebab"
+
+[rnm.filter]
+exclude = [".*", "LICENSE*", "README*"]
+include = []
+
+[rnm.history]
+keep = 20
+CONFIG
+  chmod 600 -- "$tmp"
+  ln -- "$tmp" "$RNM_CONFIG" || die "config already exists or cannot be written: $RNM_CONFIG"
+  log_ok "wrote $RNM_CONFIG"
+}
+
+_rnm_install_self()
+{
+  tool_self_install "$SCRIPT_PATH" "$RNM_BIN_DIR/rnm" "$RNM_LIB" "$RNM_LIB_INSTALL" tool toml config rnm-core journal
+}
+
+_rnm_uninstall_self()
+{
+  tool_self_uninstall "$RNM_BIN_DIR/rnm" "$RNM_LIB_INSTALL"
+}
+
+_rnm_purge()
+{
+  _rnm_uninstall_self
+  if ((DRY_RUN)); then
+    log_dry "remove $RNM_CONFIG and $RNM_STATE_DIR"
+    return 0
+  fi
+  rm -f -- "$RNM_CONFIG"
+  rm -rf -- "$RNM_STATE_DIR"
+  log_ok "purged rnm configuration, journals and logs"
+}
+
+main()
+{
+  _rnm_parse_args "$@"
+  case $ACTION in
+    gen-config)
+      _rnm_gen_config
+      return 0
+      ;;
+    install | reinstall | update)
+      _rnm_install_self
+      return 0
+      ;;
+    uninstall)
+      _rnm_uninstall_self
+      return 0
+      ;;
+    purge)
+      _rnm_purge
+      return 0
+      ;;
+  esac
+  _rnm_load_config
+  tool_warn_legacy "$RNM_STATE_DIR" "$XDG_CONFIG_HOME/rnm"
+  TOOL_QUIET=0
+  tool_color_init
+  case $ACTION in
+    history)
+      _rnm_history
+      return 0
+      ;;
+    rollback) _rnm_rollback ;;
+    run) _rnm_run ;;
+  esac
+}
+
+main "$@"

@@ -1,0 +1,40 @@
+#compdef run
+
+_run_targets()
+{
+  local -a targets config_args
+  local line idx
+  idx=${words[(I)(-f|--file)]}
+  if (( idx > 0 )); then
+    config_args=(--file "${words[idx + 1]}")
+  fi
+  for line in ${(f)"$(_call_program targets run $config_args --targets 2> /dev/null)"}; do
+    targets+=("${${line%%$'\t'*}//:/\\:}:${line#*$'\t'}")
+  done
+  _describe -t targets 'run target' targets
+}
+
+_run_rest()
+{
+  _alternative 'targets:run target:_run_targets' 'files:file:_files'
+}
+
+_arguments -s -S \
+  '(-n --dry-run)'{-n,--dry-run}'[Show commands without executing]' \
+  '(-l --list)'{-l,--list}'[List variables and targets]' \
+  '--targets[Print targets and commands, tab separated]' \
+  '(-f --file)'{-f+,--file=}'[Use this run.toml]:config file:_files' \
+  '*'{-s+,--set=}'[Override a variable (NAME=VALUE)]:assignment:' \
+  '--init[Create a starter run.toml in the current directory]' \
+  '--disable-log[Disable file logging]' \
+  '--trust[Trust the project file without asking, then run it]' \
+  '(-c --gen-config)'{-c,--gen-config}'[Generate default config]' \
+  '--install-completions=[Select completions to install or update]:completion mode:(bash fish zsh nu all detect)' \
+  '(-i --install)'{-i,--install}'[Install binary, man page, detected completions]' \
+  '(-r --reinstall)'{-r,--reinstall}'[Reinstall binary, man page, selected completions]' \
+  '(-u --update)'{-u,--update}'[Update changed binary, man page, selected completions]' \
+  '(-x --uninstall)'{-x,--uninstall}'[Remove binary, man page, completions]' \
+  '(-p --purge)'{-p,--purge}'[Remove binary, man page, completions, and config]' \
+  '(-h --help)'{-h,--help}'[Show manual page]' \
+  '1:run target:_run_targets' \
+  '*::argument:_run_rest'

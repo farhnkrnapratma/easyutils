@@ -1,0 +1,1912 @@
+#!/usr/bin/env bash
+if [ -z "${BASH_VERSION:-}" ]; then
+  printf '%s: bash 4.4 or newer is required; run it with bash, not sh or zsh\n' "run" >&2
+  exit 1
+fi
+case ":$SHELLOPTS:" in
+  *:posix:*)
+    printf '%s: bash 4.4 or newer is required; run it with bash, not sh (bash in POSIX mode)\n' "run" >&2
+    exit 1
+    ;;
+esac
+if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4))); then
+  printf '%s: bash 4.4 or newer is required (found %s)\n' "run" "$BASH_VERSION" >&2
+  exit 1
+fi
+set -Eeuo pipefail
+
+SCRIPT_NAME="$(basename -- "${BASH_SOURCE[0]}")"
+readonly SCRIPT_NAME
+readonly CONFIG_NAME="run.toml"
+readonly TARGET_RE='^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)?$'
+RUN_LIB_DIR=
+for _run_cand in "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/../lib" "${XDG_DATA_HOME:-$HOME/.local/share}/archive-tools/lib"; do
+  if [[ -f $_run_cand/toml.sh ]]; then
+    RUN_LIB_DIR=$(cd -- "$_run_cand" && pwd -P)
+    break
+  fi
+done
+if [[ -z $RUN_LIB_DIR ]]; then
+  printf 'run: library not found (toml.sh)\n' >&2
+  exit 1
+fi
+# shellcheck source=../lib/toml.sh
+source -- "$RUN_LIB_DIR/toml.sh"
+# shellcheck source=../lib/tool.sh
+source -- "$RUN_LIB_DIR/tool.sh"
+# shellcheck source=../lib/config.sh
+source -- "$RUN_LIB_DIR/config.sh"
+readonly RUN_LIBS=(toml.sh tool.sh config.sh)
+cfg_define schema int 1
+cfg_define core.log bool true
+cfg_define core.on_error enum continue continue stop
+cfg_alias disable-log core.log 1
+readonly VAR_RE='^[A-Z_][A-Z0-9_]*$'
+LOG_DIR=""
+LOG_FILE=""
+
+RUN_ON_ERROR='continue'
+DRY_RUN=0
+ACTION=""
+INSTALL_COMPLETIONS="detect"
+INSTALL_COMPLETIONS_FROM_CLI=0
+DISABLE_LOG=0
+DISABLE_LOG_FROM_CLI=0
+CONFIG_FILE=""
+PROJECT_DIR=""
+declare -a REQUESTED=()
+declare -a SET_VARS=()
+declare -a TARGETS=()
+declare -a ARGS=()
+declare -a RESOLVED=()
+declare -A SEEN=()
+declare -A CMD=()
+declare -A NAMES=()
+declare -A VARS=()
+declare -a ORDER=()
+declare -a VAR_ORDER=()
+declare -a CHILD_PIDS=()
+declare -a CHILD_LABELS=()
+TRUST_PROJECT=0
+PROJECT_HASH=
+declare -A GROUP=()
+STOPPING=0
+COLOR_STDOUT=false
+COLOR_STDERR=false
+C_RESET=""
+C_TARGET=""
+C_VAR=""
+E_RESET=""
+E_DIM=""
+RUN_STARTED_AT=""
+RUN_STARTED_EPOCH=""
+RUN_COMMAND=""
+LOGGING_READY=0
+
+init_colors()
+{
+  if [[ -t 1 && -z ${NO_COLOR-} ]]; then
+    COLOR_STDOUT=true
+    C_RESET="$(tput sgr0 2> /dev/null || true)"
+    C_TARGET="$(tput setaf 4 2> /dev/null || true)"
+    C_VAR="$(tput setaf 2 2> /dev/null || true)"
+  fi
+
+  if [[ -t 2 && -z ${NO_COLOR-} ]]; then
+    COLOR_STDERR=true
+    E_RESET="$(tput sgr0 2> /dev/null || true)"
+    E_DIM="$(tput dim 2> /dev/null || true)"
+  fi
+}
+
+fatal_before_logging()
+{
+  printf 'run: %s\n' "$*" >&2
+  exit 1
+}
+
+format_command()
+{
+  local arg quoted output=""
+  for arg in "$@"; do
+    printf -v quoted '%q' "$arg"
+    if [[ -n $output ]]; then
+      output+=" "
+    fi
+    output+="$quoted"
+  done
+  printf '%s\n' "$output"
+}
+
+_init_logging_strict()
+{
+  if [[ $DISABLE_LOG -eq 1 ]]; then
+    LOGGING_READY=0
+    return 0
+  fi
+  LOG_DIR="$(get_xdg_state_home)/run"
+  LOG_FILE="$LOG_DIR/run-$(date +%Y%m%d).log"
+  [[ $LOG_DIR == /* ]] || {
+    log_unavailable "log directory must be absolute: $LOG_DIR"
+    return 1
+  }
+  [[ $LOG_DIR != *"/../"* && $LOG_DIR != */.. ]] || {
+    log_unavailable "log directory must not contain ..: $LOG_DIR"
+    return 1
+  }
+  if path_exists "$LOG_DIR"; then
+    if [[ -L $LOG_DIR || ! -d $LOG_DIR || ! -O $LOG_DIR ]]; then
+      {
+        log_unavailable "unsafe log directory: $LOG_DIR"
+        return 1
+      }
+    fi
+    if is_group_or_other_accessible "$LOG_DIR"; then
+      {
+        log_unavailable "log directory is accessible by group or others: $LOG_DIR"
+        return 1
+      }
+    fi
+  else
+    install -d -m 0700 -- "$LOG_DIR" || {
+      log_unavailable "cannot create log directory: $LOG_DIR"
+      return 1
+    }
+  fi
+  if [[ -L $LOG_DIR || ! -d $LOG_DIR || ! -O $LOG_DIR ]] || is_group_or_other_accessible "$LOG_DIR"; then
+    {
+      log_unavailable "unsafe log directory after creation: $LOG_DIR"
+      return 1
+    }
+  fi
+  if path_exists "$LOG_FILE"; then
+    if [[ -L $LOG_FILE || ! -f $LOG_FILE || ! -O $LOG_FILE ]]; then
+      {
+        log_unavailable "unsafe log file: $LOG_FILE"
+        return 1
+      }
+    fi
+  else
+    (umask 077 && : >> "$LOG_FILE") || {
+      log_unavailable "cannot create log file: $LOG_FILE"
+      return 1
+    }
+  fi
+  if is_group_or_other_accessible "$LOG_FILE"; then
+    chmod 0600 -- "$LOG_FILE" || {
+      log_unavailable "cannot restrict log file: $LOG_FILE"
+      return 1
+    }
+  fi
+  LOGGING_READY=1
+}
+
+write_log_file()
+{
+  local level="$1"
+  shift
+  if [[ $LOGGING_READY -eq 1 ]]; then
+    TOOL_LOGFILE=$LOG_FILE log_file "$level" "$*"
+  fi
+}
+
+log_unavailable()
+{
+  printf 'run: logging disabled: %s\n' "$*" >&2
+  DISABLE_LOG=1
+  LOGGING_READY=0
+}
+
+init_logging()
+{
+  if ((DRY_RUN)); then
+    LOGGING_READY=0
+    return 1
+  fi
+  _init_logging_strict || {
+    LOGGING_READY=0
+    return 1
+  }
+}
+
+write_log_header()
+{
+  [[ $LOGGING_READY -eq 1 ]] || return 0
+  local user host uid gid cwd shell_name
+  RUN_STARTED_AT="$(date '+%Y-%m-%d %H:%M:%S %z')"
+  RUN_STARTED_EPOCH="$(date +%s)"
+  user="${USER:-$(id -un 2> /dev/null || printf unknown)}"
+  uid="${UID:-$(id -u)}"
+  gid="$(id -g 2> /dev/null || printf unknown)"
+  host="$(hostname 2> /dev/null || printf unknown)"
+  cwd="$(pwd -P 2> /dev/null || pwd)"
+  shell_name="${SHELL:-unknown}"
+  {
+    printf '%s\n' '----- run log start -----'
+    printf 'tool: %s\n' "$SCRIPT_NAME"
+    printf 'user: %s\n' "$user"
+    printf 'uid: %s\n' "$uid"
+    printf 'gid: %s\n' "$gid"
+    printf 'host: %s\n' "$host"
+    printf 'pid: %s\n' "$$"
+    printf 'cwd: %s\n' "$cwd"
+    printf 'shell: %s\n' "$shell_name"
+    printf 'started_at: %s\n' "$RUN_STARTED_AT"
+    printf 'command: %s\n' "$RUN_COMMAND"
+    printf 'log_file: %s\n' "$LOG_FILE"
+    printf '%s\n' '-------------------------'
+  } >> "$LOG_FILE"
+}
+
+write_log_footer()
+{
+  [[ $LOGGING_READY -eq 1 ]] || return 0
+  local exit_code="$1"
+  local finished_at finished_epoch duration
+
+  finished_at="$(date '+%Y-%m-%d %H:%M:%S %z')"
+  finished_epoch="$(date +%s)"
+  if [[ -n $RUN_STARTED_EPOCH ]]; then
+    duration=$((finished_epoch - RUN_STARTED_EPOCH))
+  else
+    duration=0
+  fi
+  {
+    printf '%s\n' '-------------------------'
+    printf 'finished_at: %s\n' "$finished_at"
+    printf 'duration_seconds: %s\n' "$duration"
+    printf 'status_code: %s\n' "$exit_code"
+    printf '%s\n' '----- run log end -----'
+  } >> "$LOG_FILE"
+}
+
+on_err()
+{
+  local -r exit_code="$1"
+  local -r line_no="$2"
+  local -r command_name="${3:-unknown}"
+  log_error "Command failed (exit=$exit_code, line=$line_no): $command_name"
+}
+
+get_script_path()
+{
+  local script_dir script_name
+  script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+  script_name="$(basename -- "${BASH_SOURCE[0]}")"
+  printf '%s/%s\n' "$script_dir" "$script_name"
+}
+
+get_bundle_dir()
+{
+  local script_dir env_dir recorded_dir
+  script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+  if [[ -f $script_dir/man/run.1 || -d $script_dir/completions ]]; then
+    printf '%s\n' "$script_dir"
+    return 0
+  fi
+  env_dir="${RUN_SOURCE_DIR:-}"
+  if [[ -n $env_dir && $env_dir == /* ]]; then
+    env_dir="$(cd -- "$env_dir" && pwd -P)"
+    if [[ -f $env_dir/man/run.1 || -d $env_dir/completions ]]; then
+      printf '%s\n' "$env_dir"
+      return 0
+    fi
+  fi
+  if recorded_dir="$(get_recorded_source_dir)"; then
+    printf '%s\n' "$recorded_dir"
+    return 0
+  fi
+  printf '%s\n' "$script_dir"
+}
+
+# A checkout is a directory owned by the current user, not writable by others,
+# that holds run.sh and its man page.
+is_source_bundle()
+{
+  local -r dir="$1"
+  [[ $dir == /* && -d $dir && ! -L $dir && -O $dir ]] || return 1
+  ! is_group_or_other_writable "$dir" || return 1
+  [[ -f $dir/run.sh && ! -L $dir/run.sh && -f $dir/man/run.1 ]]
+}
+
+get_source_record_path()
+{
+  printf '%s\n' "$(get_xdg_data_home)/run/source"
+}
+
+# The checkout recorded by the last install, reinstall or update run from it,
+# which lets the installed copy update itself.
+get_recorded_source_dir()
+{
+  local base record dir=""
+  base="${XDG_DATA_HOME:-${HOME:-}/.local/share}"
+  [[ $base == /* && $base != *"/../"* && $base != */.. ]] || return 1
+  record="$base/run/source"
+  [[ -f $record && ! -L $record && -O $record ]] || return 1
+  ! is_group_or_other_writable "$record" || return 1
+  IFS= read -r dir < "$record" || [[ -n $dir ]] || return 1
+  is_source_bundle "$dir" || return 1
+  printf '%s\n' "$dir"
+}
+
+# The script to install: the checkout's copy when one is known, otherwise the
+# running script.
+get_source_script_path()
+{
+  local bundle_dir
+  bundle_dir="$(get_bundle_dir)"
+  if [[ -f $bundle_dir/run.sh && ! -L $bundle_dir/run.sh ]]; then
+    printf '%s\n' "$bundle_dir/run.sh"
+  else
+    get_script_path
+  fi
+}
+
+require_source_script()
+{
+  local -r bin_path="$(get_bin_path)"
+  if [[ -e $bin_path && "$(get_source_script_path)" -ef $bin_path ]]; then
+    die "Source checkout not found. Run run.sh --update from the checkout once, or set RUN_SOURCE_DIR."
+  fi
+}
+
+record_source_dir()
+{
+  if ((DRY_RUN)); then
+    log_dry "record the source directory"
+    return 0
+  fi
+  local bundle_dir record dir tmpfile current=""
+  bundle_dir="$(get_bundle_dir)"
+  is_source_bundle "$bundle_dir" || return 0
+  record="$(get_source_record_path)"
+  if [[ -f $record && ! -L $record ]]; then
+    IFS= read -r current < "$record" || true
+  fi
+  [[ $current != "$bundle_dir" ]] || return 0
+  dir="$(dirname -- "$record")"
+  ensure_owned_directory "Source record" "$dir"
+  [[ ! -L $record && ! -d $record ]] || die "Source record path is unsafe: $record"
+  tmpfile="$(make_temp_file_in_dir "$dir" ".source.XXXXXX")"
+  printf '%s\n' "$bundle_dir" > "$tmpfile"
+  mv -f -- "$tmpfile" "$record"
+  log_info "$(printf 'Source recorded: %q' "$bundle_dir")"
+}
+
+remove_source_record()
+{
+  if ((DRY_RUN)); then
+    log_dry "remove the source record"
+    return 0
+  fi
+  local record dir
+  record="$(get_source_record_path)"
+  dir="$(dirname -- "$record")"
+  if path_exists "$record"; then
+    [[ ! -L $record && ! -d $record ]] || die "Source record path is unsafe: $record"
+    rm -- "$record"
+    log_info "$(printf 'Source record removed: %q' "$record")"
+  fi
+  if path_exists "$dir" && [[ ! -L $dir && -d $dir && -O $dir ]]; then
+    rmdir -- "$dir" 2> /dev/null || true
+  fi
+}
+
+require_install_cmd()
+{
+  if ! command -v install > /dev/null 2>&1; then
+    log_error 'install command not found.'
+    exit 1
+  fi
+}
+
+path_exists()
+{
+  [[ -e $1 || -L $1 ]]
+}
+
+make_temp_file_in_dir()
+{
+  local dir="$1"
+  local template="$2"
+  mktemp "$dir/$template"
+}
+
+require_absolute_base()
+{
+  local name="$1"
+  local value="$2"
+
+  [[ $value == /* ]] || die "$name must be an absolute path: $value"
+  [[ $value != *"/../"* && $value != */.. ]] || die "$name must not contain ..: $value"
+}
+
+get_xdg_config_home()
+{
+  local base="${XDG_CONFIG_HOME:-$HOME/.config}"
+  require_absolute_base "XDG_CONFIG_HOME" "$base"
+  printf '%s\n' "$base"
+}
+
+get_xdg_data_home()
+{
+  local base="${XDG_DATA_HOME:-$HOME/.local/share}"
+  require_absolute_base "XDG_DATA_HOME" "$base"
+  printf '%s\n' "$base"
+}
+
+get_xdg_state_home()
+{
+  local base="${XDG_STATE_HOME:-$HOME/.local/state}"
+  require_absolute_base "XDG_STATE_HOME" "$base"
+  printf '%s\n' "$base"
+}
+
+get_home_dir()
+{
+  require_absolute_base "HOME" "$HOME"
+  printf '%s\n' "$HOME"
+}
+
+validate_install_bases()
+{
+  require_absolute_base "HOME" "$HOME"
+  require_absolute_base "XDG_CONFIG_HOME" "${XDG_CONFIG_HOME:-$HOME/.config}"
+  require_absolute_base "XDG_DATA_HOME" "${XDG_DATA_HOME:-$HOME/.local/share}"
+}
+
+is_group_or_other_writable()
+{
+  local -r path="$1"
+  local mode gid pgid
+  mode="$(stat -c '%a' -- "$path" 2> /dev/null || stat -f '%Lp' -- "$path" 2> /dev/null || printf '')"
+  if [[ -n $mode && ${mode: -1:1} =~ [2367] ]]; then
+    return 0
+  fi
+  if [[ -n $mode && ${mode: -2:1} =~ [2367] ]]; then
+    gid="$(stat -c '%g' -- "$path" 2> /dev/null || stat -f '%g' -- "$path" 2> /dev/null || printf '')"
+    pgid="$(id -g 2> /dev/null || printf '')"
+    if [[ -n $gid && -n $pgid && $gid -eq $pgid ]]; then
+      return 1
+    fi
+    return 0
+  fi
+  return 1
+}
+
+is_group_or_other_accessible()
+{
+  local mode
+  mode="$(stat -c '%a' -- "$1" 2> /dev/null || stat -f '%Lp' -- "$1" 2> /dev/null || printf '')"
+  [[ -n $mode && ${mode: -2:1} =~ [1-7] || -n $mode && ${mode: -1:1} =~ [1-7] ]]
+}
+
+ensure_owned_directory()
+{
+  local label="$1"
+  local path="$2"
+
+  if path_exists "$path"; then
+    if [[ -L $path ]]; then
+      log_error "$(printf '%s path is a symlink: %q' "$label" "$path")"
+      exit 1
+    fi
+    if [[ ! -d $path ]]; then
+      log_error "$(printf '%s path is not a directory: %q' "$label" "$path")"
+      exit 1
+    fi
+    if [[ ! -O $path ]]; then
+      log_error "$(printf '%s directory is not owned by current user: %q' "$label" "$path")"
+      exit 1
+    fi
+    if is_group_or_other_writable "$path"; then
+      log_error "$(printf '%s directory is writable by group or others: %q' "$label" "$path")"
+      exit 1
+    fi
+    return
+  fi
+
+  if ((DRY_RUN)); then
+    log_dry "create directory $path"
+    return 0
+  fi
+  install -d -m 0755 -- "$path"
+  if [[ -L $path || ! -d $path || ! -O $path ]]; then
+    log_error "$(printf '%s directory is unsafe after creation: %q' "$label" "$path")"
+    exit 1
+  fi
+  if is_group_or_other_writable "$path"; then
+    log_error "$(printf '%s directory is writable by group or others: %q' "$label" "$path")"
+    exit 1
+  fi
+}
+
+atomic_install_file()
+{
+  if ((DRY_RUN)); then
+    log_dry "install $2"
+    return 0
+  fi
+  local source="$1" dest="$2" mode="$3" label="$4"
+  if ! tool_install_file "$source" "$dest" "$mode"; then
+    log_error "$(printf 'Failed to install %s: %q' "$label" "$dest")"
+    exit 1
+  fi
+}
+
+get_config_path()
+{
+  printf '%s\n' "$(get_xdg_config_home)/run/config.toml"
+}
+
+get_bin_path()
+{
+  printf '%s\n' "$(get_home_dir)/.local/bin/run"
+}
+
+get_man_install_path()
+{
+  printf '%s\n' "$(get_xdg_data_home)/man/man1/run.1"
+}
+
+get_man_source_path()
+{
+  local bundle_dir candidate
+  bundle_dir="$(get_bundle_dir)"
+  candidate="$bundle_dir/man/run.1"
+  if [[ -f $candidate ]]; then
+    printf '%s\n' "$candidate"
+    return
+  fi
+
+  candidate="$bundle_dir/run.1"
+  if [[ -f $candidate ]]; then
+    printf '%s\n' "$candidate"
+  fi
+}
+
+get_bash_completion_install_path()
+{
+  printf '%s\n' "$(get_xdg_data_home)/bash-completion/completions/run"
+}
+
+get_fish_completion_install_path()
+{
+  printf '%s\n' "$(get_xdg_data_home)/fish/vendor_completions.d/run.fish"
+}
+
+get_zsh_completion_install_path()
+{
+  printf '%s\n' "$(get_xdg_data_home)/zsh/site-functions/_run"
+}
+
+get_nu_completion_install_path()
+{
+  printf '%s\n' "$(get_xdg_config_home)/nushell/completions/run.nu"
+}
+
+get_completion_source_path()
+{
+  local file="$1"
+  local bundle_dir candidate
+  bundle_dir="$(get_bundle_dir)"
+  candidate="$bundle_dir/completions/$file"
+  if [[ -f $candidate ]]; then
+    printf '%s\n' "$candidate"
+  fi
+}
+
+get_bash_completion_source_path()
+{
+  get_completion_source_path "run.bash"
+}
+
+get_fish_completion_source_path()
+{
+  get_completion_source_path "run.fish"
+}
+
+get_zsh_completion_source_path()
+{
+  get_completion_source_path "_run"
+}
+
+get_nu_completion_source_path()
+{
+  get_completion_source_path "run.nu"
+}
+
+normalize_completion_value()
+{
+  local value
+  value="$(printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]')"
+  case "$value" in
+    bash | fish | zsh | nu | all | detect)
+      printf '%s\n' "$value"
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+set_install_completions()
+{
+  local normalized
+  normalized="$(normalize_completion_value "$1")" || usage_die "Invalid completion mode: $1. Valid: bash, fish, zsh, nu, all, detect"
+  INSTALL_COMPLETIONS="$normalized"
+  INSTALL_COMPLETIONS_FROM_CLI=1
+}
+
+completion_mode_selects()
+{
+  local shell_name="$1"
+  local binary_name="$2"
+
+  case "$INSTALL_COMPLETIONS" in
+    all)
+      return 0
+      ;;
+    detect)
+      command -v "$binary_name" > /dev/null 2>&1
+      ;;
+    "$shell_name")
+      return 0
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+validate_config_file()
+{
+  local config_path="$1"
+
+  if [[ -L $config_path ]]; then
+    log_error "$(printf 'Config file is a symlink: %q' "$config_path")"
+    exit 1
+  fi
+
+  if [[ ! -f $config_path ]]; then
+    log_error "$(printf 'Config path is not a regular file: %q' "$config_path")"
+    exit 1
+  fi
+
+  if [[ ! -r $config_path ]]; then
+    log_error "$(printf 'Config file is not readable: %q' "$config_path")"
+    exit 1
+  fi
+
+  if [[ ! -O $config_path ]]; then
+    log_error "$(printf 'Config file is not owned by current user: %q' "$config_path")"
+    exit 1
+  fi
+
+  if is_group_or_other_writable "$config_path"; then
+    log_error "$(printf 'Config file is writable by group or others: %q' "$config_path")"
+    exit 1
+  fi
+}
+
+install_binary()
+{
+  local mode="$1"
+  local dest_dir dest_path script_path had_dest
+
+  had_dest=0
+
+  dest_path="$(get_bin_path)"
+  dest_dir="$(dirname -- "$dest_path")"
+  script_path="$(get_source_script_path)"
+
+  if [[ ! -f $script_path ]]; then
+    log_error 'Unable to resolve script path for install.'
+    exit 1
+  fi
+
+  if [[ $script_path == "$dest_path" ]]; then
+    log_warn "$(printf 'Already installed: %q' "$dest_path")"
+    return
+  fi
+
+  if path_exists "$dest_path"; then
+    had_dest=1
+    if [[ -d $dest_path ]]; then
+      log_error "$(printf 'Binary path is a directory: %q' "$dest_path")"
+      exit 1
+    fi
+    if [[ -L $dest_path ]]; then
+      log_error "$(printf 'Binary path is a symlink: %q' "$dest_path")"
+      exit 1
+    fi
+    if [[ $mode == "install" ]]; then
+      log_warn "$(printf 'Already installed: %q' "$dest_path")"
+      return
+    fi
+  fi
+
+  ensure_owned_directory "Binary" "$dest_dir"
+  atomic_install_file "$script_path" "$dest_path" "0755" "Binary"
+  if [[ $mode == "reinstall" && $had_dest -eq 1 ]]; then
+    log_info "$(printf 'Reinstalled: %q' "$dest_path")"
+  else
+    log_info "$(printf 'Installed: %q' "$dest_path")"
+  fi
+}
+
+install_man()
+{
+  local mode="$1"
+  local source dest_path dest_dir had_dest
+
+  had_dest=0
+
+  source="$(get_man_source_path)"
+  if [[ -z $source ]]; then
+    log_error 'Man page source not found.'
+    exit 1
+  fi
+  if [[ -L $source ]]; then
+    log_error "$(printf 'Man page source is a symlink: %q' "$source")"
+    exit 1
+  fi
+
+  dest_path="$(get_man_install_path)"
+  dest_dir="$(dirname -- "$dest_path")"
+
+  if path_exists "$dest_path"; then
+    had_dest=1
+    if [[ -d $dest_path ]]; then
+      log_error "$(printf 'Man page path is a directory: %q' "$dest_path")"
+      exit 1
+    fi
+    if [[ -L $dest_path ]]; then
+      log_error "$(printf 'Man page path is a symlink: %q' "$dest_path")"
+      exit 1
+    fi
+    if [[ $mode == "install" ]]; then
+      log_warn "$(printf 'Man page already installed: %q' "$dest_path")"
+      return
+    fi
+  fi
+
+  ensure_owned_directory "Man page" "$dest_dir"
+  atomic_install_file "$source" "$dest_path" "0644" "Man page"
+  if [[ $mode == "reinstall" && $had_dest -eq 1 ]]; then
+    log_info "$(printf 'Man page reinstalled: %q' "$dest_path")"
+  else
+    log_info "$(printf 'Man page installed: %q' "$dest_path")"
+  fi
+}
+
+install_completion_file()
+{
+  local mode="$1"
+  local label="$2"
+  local source="$3"
+  local dest="$4"
+  local dest_dir had_dest
+
+  if [[ -z $source || ! -f $source ]]; then
+    log_error "$(printf '%s completion source not found.' "$label")"
+    exit 1
+  fi
+  if [[ -L $source ]]; then
+    log_error "$(printf '%s completion source is a symlink: %q' "$label" "$source")"
+    exit 1
+  fi
+
+  dest_dir="$(dirname -- "$dest")"
+  had_dest=0
+
+  ensure_owned_directory "$label completion" "$dest_dir"
+
+  if path_exists "$dest"; then
+    had_dest=1
+    if [[ -d $dest ]]; then
+      log_error "$(printf '%s completion path is a directory: %q' "$label" "$dest")"
+      exit 1
+    fi
+    if [[ -L $dest ]]; then
+      log_error "$(printf '%s completion path is a symlink: %q' "$label" "$dest")"
+      exit 1
+    fi
+    if [[ $mode == "install" ]]; then
+      log_warn "$(printf '%s completion already installed: %q' "$label" "$dest")"
+      return
+    fi
+  fi
+
+  atomic_install_file "$source" "$dest" "0644" "$label completion"
+  if [[ $mode == "reinstall" && $had_dest -eq 1 ]]; then
+    log_info "$(printf '%s completion reinstalled: %q' "$label" "$dest")"
+  else
+    log_info "$(printf '%s completion installed: %q' "$label" "$dest")"
+  fi
+}
+
+install_selected_completion()
+{
+  local mode="$1"
+  local shell_name="$2"
+  local binary_name="$3"
+  local label="$4"
+  local source="$5"
+  local dest="$6"
+
+  if completion_mode_selects "$shell_name" "$binary_name"; then
+    install_completion_file "$mode" "$label" "$source" "$dest"
+  elif [[ $INSTALL_COMPLETIONS == "detect" ]]; then
+    log_warn "$(printf '%s shell not detected; completion not installed.' "$label")"
+  fi
+}
+
+install_completions()
+{
+  local mode="$1"
+
+  install_selected_completion "$mode" "bash" "bash" "Bash" "$(get_bash_completion_source_path)" "$(get_bash_completion_install_path)"
+  install_selected_completion "$mode" "fish" "fish" "Fish" "$(get_fish_completion_source_path)" "$(get_fish_completion_install_path)"
+  install_selected_completion "$mode" "zsh" "zsh" "Zsh" "$(get_zsh_completion_source_path)" "$(get_zsh_completion_install_path)"
+  install_selected_completion "$mode" "nu" "nu" "Nu" "$(get_nu_completion_source_path)" "$(get_nu_completion_install_path)"
+}
+
+files_differ()
+{
+  local source="$1"
+  local dest="$2"
+
+  [[ -f $dest ]] || return 0
+  ! cmp -s -- "$source" "$dest"
+}
+
+update_file_if_changed()
+{
+  local label="$1"
+  local source="$2"
+  local dest="$3"
+  local mode="$4"
+  local dest_dir
+
+  if [[ -z $source || ! -f $source ]]; then
+    if path_exists "$dest"; then
+      log_warn "$(printf '%s source not found; leaving installed file unchanged: %q' "$label" "$dest")"
+      return
+    fi
+    log_error "$(printf '%s source not found.' "$label")"
+    exit 1
+  fi
+  if [[ -L $source ]]; then
+    log_error "$(printf '%s source is a symlink: %q' "$label" "$source")"
+    exit 1
+  fi
+
+  dest_dir="$(dirname -- "$dest")"
+  ensure_owned_directory "$label" "$dest_dir"
+
+  if path_exists "$dest"; then
+    if [[ -d $dest ]]; then
+      log_error "$(printf '%s path is a directory: %q' "$label" "$dest")"
+      exit 1
+    fi
+    if [[ -L $dest ]]; then
+      log_error "$(printf '%s path is a symlink: %q' "$label" "$dest")"
+      exit 1
+    fi
+    if ! files_differ "$source" "$dest"; then
+      log_warn "$(printf '%s unchanged: %q' "$label" "$dest")"
+      return
+    fi
+  fi
+
+  atomic_install_file "$source" "$dest" "$mode" "$label"
+  log_info "$(printf '%s updated: %q' "$label" "$dest")"
+}
+
+update_selected_completion()
+{
+  local shell_name="$1"
+  local binary_name="$2"
+  local label="$3"
+  local source="$4"
+  local dest="$5"
+
+  if completion_mode_selects "$shell_name" "$binary_name"; then
+    update_file_if_changed "$label completion" "$source" "$dest" "0644"
+  elif [[ $INSTALL_COMPLETIONS == "detect" ]]; then
+    log_warn "$(printf '%s shell not detected; completion not updated.' "$label")"
+  fi
+}
+
+update_completions()
+{
+  update_selected_completion "bash" "bash" "Bash" "$(get_bash_completion_source_path)" "$(get_bash_completion_install_path)"
+  update_selected_completion "fish" "fish" "Fish" "$(get_fish_completion_source_path)" "$(get_fish_completion_install_path)"
+  update_selected_completion "zsh" "zsh" "Zsh" "$(get_zsh_completion_source_path)" "$(get_zsh_completion_install_path)"
+  update_selected_completion "nu" "nu" "Nu" "$(get_nu_completion_source_path)" "$(get_nu_completion_install_path)"
+}
+
+install_self()
+{
+  require_install_cmd
+  install_binary "install"
+  install_man "install"
+  install_completions "install"
+  install_libs
+  generate_config
+  record_source_dir
+}
+
+install_libs()
+{
+  local dest lib
+  dest="$(get_xdg_data_home)/archive-tools/lib"
+  if ((DRY_RUN)); then
+    for lib in "${RUN_LIBS[@]}"; do
+      log_dry "install $RUN_LIB_DIR/$lib -> $dest/$lib"
+    done
+    return 0
+  fi
+  install -d -m 0700 -- "$dest" || die "Cannot create $dest"
+  for lib in "${RUN_LIBS[@]}"; do
+    [[ $RUN_LIB_DIR/$lib -ef $dest/$lib ]] && continue
+    atomic_install_file "$RUN_LIB_DIR/$lib" "$dest/$lib" 0644 "$lib" || die "Cannot install $lib"
+  done
+}
+
+reinstall_self()
+{
+  require_install_cmd
+  require_source_script
+  install_binary "reinstall"
+  install_man "reinstall"
+  install_completions "reinstall"
+  install_libs
+  record_source_dir
+}
+
+update_self()
+{
+  require_install_cmd
+  require_source_script
+  update_file_if_changed "Binary" "$(get_source_script_path)" "$(get_bin_path)" "0755"
+  update_file_if_changed "Man page" "$(get_man_source_path)" "$(get_man_install_path)" "0644"
+  update_completions
+  install_libs
+  record_source_dir
+}
+
+uninstall_file()
+{
+  if ((DRY_RUN)); then
+    log_dry "remove $2"
+    return 0
+  fi
+  local label="$1"
+  local path="$2"
+
+  if path_exists "$path"; then
+    if [[ -L $path ]]; then
+      log_error "$(printf '%s path is a symlink: %q' "$label" "$path")"
+      exit 1
+    fi
+    if [[ -d $path ]]; then
+      log_error "$(printf '%s path is a directory: %q' "$label" "$path")"
+      exit 1
+    fi
+    rm -- "$path"
+    log_info "$(printf '%s removed: %q' "$label" "$path")"
+  else
+    log_warn "$(printf '%s not installed: %q' "$label" "$path")"
+  fi
+}
+
+uninstall_self()
+{
+  uninstall_file "Binary" "$(get_bin_path)"
+  uninstall_file "Man page" "$(get_man_install_path)"
+  uninstall_file "Bash completion" "$(get_bash_completion_install_path)"
+  uninstall_file "Fish completion" "$(get_fish_completion_install_path)"
+  uninstall_file "Zsh completion" "$(get_zsh_completion_install_path)"
+  uninstall_file "Nu completion" "$(get_nu_completion_install_path)"
+  remove_source_record
+}
+
+remove_config()
+{
+  if ((DRY_RUN)); then
+    log_dry "remove the configuration"
+    return 0
+  fi
+  local config_path
+
+  config_path="$(get_config_path)"
+
+  if path_exists "$config_path"; then
+    if [[ -L $config_path ]]; then
+      log_error "$(printf 'Config file is a symlink: %q' "$config_path")"
+      exit 1
+    fi
+    if [[ -d $config_path ]]; then
+      log_error "$(printf 'Config path is a directory: %q' "$config_path")"
+      exit 1
+    fi
+    if [[ ! -O $config_path ]]; then
+      log_error "$(printf 'Config file is not owned by current user: %q' "$config_path")"
+      exit 1
+    fi
+    rm -- "$config_path"
+    log_info "$(printf 'Config removed: %q' "$config_path")"
+  else
+    log_warn "$(printf 'Config not found: %q' "$config_path")"
+  fi
+}
+
+purge_self()
+{
+  uninstall_self
+  remove_config
+}
+
+write_new_file()
+{
+  if ((DRY_RUN)); then
+    log_dry "write $1"
+    return 0
+  fi
+  local label="$1"
+  local path="$2"
+  local content="$3"
+  local dir tmpfile
+
+  dir="$(dirname -- "$path")"
+  if path_exists "$path"; then
+    if [[ -L $path ]]; then
+      log_error "$(printf '%s is a symlink: %q' "$label" "$path")"
+      exit 1
+    fi
+    log_warn "$(printf '%s exists: %q' "$label" "$path")"
+    return
+  fi
+
+  tmpfile="$(make_temp_file_in_dir "$dir" .run.XXXXXX)"
+  printf '%s' "$content" > "$tmpfile"
+  chmod 0644 -- "$tmpfile"
+  if ln "$tmpfile" "$path" 2> /dev/null; then
+    rm -f "$tmpfile"
+    if [[ -f $path && ! -L $path ]]; then
+      log_info "$(printf '%s generated: %q' "$label" "$path")"
+      return
+    fi
+  fi
+  rm -f "$tmpfile"
+  if path_exists "$path"; then
+    if [[ -L $path ]]; then
+      log_error "$(printf '%s is a symlink: %q' "$label" "$path")"
+      exit 1
+    fi
+    log_warn "$(printf '%s exists: %q' "$label" "$path")"
+    return
+  fi
+
+  if (
+    set -C
+    printf '%s' "$content" > "$path"
+  ) 2> /dev/null; then
+    chmod 0644 -- "$path"
+    log_info "$(printf '%s generated: %q' "$label" "$path")"
+    return
+  fi
+  log_error "$(printf 'Failed to write %s: %q' "$label" "$path")"
+  exit 1
+}
+
+generate_config()
+{
+  local config_path
+
+  require_install_cmd
+  config_path="$(get_config_path)"
+  ensure_owned_directory "Config" "$(dirname -- "$config_path")"
+  write_new_file "Config" "$config_path" $'schema = 1\n\n[core]\nlog = true\non_error = "continue"\n'
+}
+
+init_project_config()
+{
+  local path
+
+  path="$(pwd -P)/$CONFIG_NAME"
+  write_new_file "Project config" "$path" "$(
+    cat << 'TEMPLATE'
+# run.toml: see `man run`
+# NAME = "value" sets a default environment variable for every command.
+# [name] is a target: its default key is the default command, and every other
+# key is another command, run as name.key. default = ["a", "a.b"] runs targets
+# in parallel.
+
+GREETING = "Hello"
+
+[hello]
+default = 'echo "$GREETING from run"'
+loud = 'echo "$GREETING from run" | tr "[:lower:]" "[:upper:]"'
+
+[both]
+default = ["hello", "hello.loud"]
+TEMPLATE
+  )"$'\n'
+}
+
+usage()
+{
+  cat << EOF
+Usage: $SCRIPT_NAME [OPTIONS] TARGET [TARGET...] [--] [ARGS...]
+
+Run commands defined in the nearest $CONFIG_NAME (searched from the current
+directory upward). A TARGET is NAME for the default command of a block or
+NAME.KEY for one of its other commands. ARGS are appended to the command.
+Several targets, or a target whose command is a [list], run in parallel.
+Without a TARGET, the variables and targets of $CONFIG_NAME are listed.
+Logs: ${XDG_STATE_HOME:-$HOME/.local/state}/run
+
+$CONFIG_NAME:
+  NAME = "value"                    default environment variable
+  [name]                            a target; its keys are its commands
+  default = "command"               the default command of [name]
+  key = "command"                   another command, run as name.key
+  default = ["name", "name.key"]    targets to run in parallel
+
+Options:
+  -n, --dry-run           Show commands without executing
+  -l, --list              List variables and targets (default without a TARGET)
+      --targets           Print targets and commands, tab separated
+  -f, --file FILE         Use FILE instead of searching for $CONFIG_NAME
+  -s, --set NAME=VALUE    Override a variable (repeatable)
+      --init              Create a starter $CONFIG_NAME in the current directory
+      --disable-log       Disable file logging
+      --trust             Trust the project file without asking, then run it
+  -c, --gen-config        Generate a default config file
+      --install-completions MODE
+                          Install/update completions for bash, fish, zsh, nu, all, or detect
+  -i, --install           Install binary, man page, and detected completions
+  -r, --reinstall         Reinstall binary, man page, and selected completions
+  -u, --update            Update changed binary, man page, and selected completions
+  -x, --uninstall         Remove binary, man page, and completions
+  -p, --purge             Remove binary, man page, completions, and config
+  -h, --help              Show this help message
+EOF
+}
+
+show_help()
+{
+  local man_path source_path data_home
+
+  source_path="$(get_man_source_path)"
+  if command -v man > /dev/null 2>&1 && [[ -n $source_path && -f $source_path ]] && man -l -- "$source_path"; then
+    return 0
+  fi
+  if command -v man > /dev/null 2>&1 && [[ ${HOME:-} == /* ]]; then
+    data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
+    if [[ $data_home == /* && $data_home != *"/../"* && $data_home != */.. ]]; then
+      man_path="$data_home/man/man1/run.1"
+      if [[ -f $man_path ]] && man -l -- "$man_path"; then
+        return 0
+      fi
+    fi
+  fi
+  usage
+}
+
+set_action()
+{
+  local -r next="$1"
+  if [[ -n $ACTION && $ACTION != "$next" ]]; then
+    usage_die "Conflicting options: $ACTION and $next"
+  fi
+  ACTION="$next"
+}
+
+preload_config()
+{
+  local config_path w value
+
+  config_path="$(get_config_path)"
+  [[ -e $config_path ]] || return 0
+  [[ -r $config_path && ! -L $config_path && -f $config_path && -O $config_path ]] || return 0
+  ! is_group_or_other_writable "$config_path" || return 0
+  cfg_load "$config_path" || config_die "Invalid $config_path: $CFG_ERROR"
+  for w in "${CFG_WARNINGS[@]}"; do
+    log_warn "$w"
+  done
+  if [[ $DISABLE_LOG_FROM_CLI -eq 0 ]] && cfg_has_file_value core.log; then
+    cfg_get value core.log
+    if [[ $value == true ]]; then DISABLE_LOG=0; else DISABLE_LOG=1; fi
+  fi
+  cfg_get RUN_ON_ERROR core.on_error
+}
+
+trim()
+{
+  local s="$1"
+  s="${s#"${s%%[![:space:]]*}"}"
+  s="${s%"${s##*[![:space:]]}"}"
+  printf '%s' "$s"
+}
+
+find_project_config()
+{
+  local dir
+
+  if [[ -n $CONFIG_FILE ]]; then
+    path_exists "$CONFIG_FILE" || die "Config file not found: $CONFIG_FILE"
+    [[ ! -L $CONFIG_FILE ]] || die "Config file is a symlink: $CONFIG_FILE"
+    CONFIG_FILE="$(cd -- "$(dirname -- "$CONFIG_FILE")" && pwd -P)/$(basename -- "$CONFIG_FILE")"
+  else
+    dir="$(pwd -P)"
+    while :; do
+      if path_exists "$dir/$CONFIG_NAME"; then
+        CONFIG_FILE="$dir/$CONFIG_NAME"
+        break
+      fi
+      [[ $dir != / ]] || die "No $CONFIG_NAME found in $(pwd -P) or any parent directory. Create one with: run --init"
+      dir="$(dirname -- "$dir")"
+    done
+  fi
+  validate_config_file "$CONFIG_FILE"
+  PROJECT_DIR="$(dirname -- "$CONFIG_FILE")"
+}
+
+_run_sha256()
+{
+  if command -v sha256sum > /dev/null 2>&1; then
+    sha256sum
+  else
+    shasum -a 256
+  fi
+}
+
+_run_project_records()
+{
+  local name type sub stype value elem n i ident
+  local -a keys=() subkeys=()
+  local ref_re='^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)?$'
+  local target_re='^[A-Za-z0-9_-]+$'
+  local var_re='^[A-Z_][A-Z0-9_]*$'
+  PROJECT_RECORDS=()
+  toml_keys keys
+  for name in "${keys[@]}"; do
+    toml_type type "$name"
+    case $type in
+      string | boolean | integer | float | datetime)
+        [[ $name =~ $var_re ]] || die "'$name' is not a variable name (use UPPER_CASE); targets need [name]"
+        toml_get value "$name" || die "'$name' must be a string"
+        if [[ $type == boolean ]]; then
+          :
+        elif [[ $type != string ]]; then
+          die "'$name' must be a string"
+        fi
+        PROJECT_RECORDS+=(var "$name" "$value")
+        ;;
+      table | implicit | inline | dotted)
+        [[ $name =~ $target_re ]] || die "'$name' is not a valid target name"
+        toml_type stype "$name" default || die "[$name] needs a default command"
+        toml_keys subkeys "$name"
+        local -a ordered=(default)
+        for sub in "${subkeys[@]}"; do
+          [[ $sub == default ]] || ordered+=("$sub")
+        done
+        for sub in "${ordered[@]}"; do
+          if [[ -n $sub ]] && ! [[ $sub =~ $target_re ]] && [[ $sub != default ]]; then
+            die "[$name] '$sub' is not a valid name"
+          fi
+          ident=$name
+          if [[ $sub != default ]]; then
+            ident=$name.$sub
+          fi
+          toml_type stype "$name" "$sub" || die "'$ident' must be a non-empty command or a list of target names"
+          case $stype in
+            array)
+              toml_len n "$name" "$sub"
+              if ((n == 0)); then
+                die "'$ident' must be a command or a list of target names"
+              fi
+              local text=
+              for ((i = 0; i < n; i++)); do
+                toml_get elem "$name" "$sub" "$i" || die "'$ident' must be a command or a list of target names"
+                [[ $elem =~ $ref_re ]] || die "'$ident' must be a command or a list of target names"
+                text+="${text:+ }$elem"
+              done
+              PROJECT_RECORDS+=(group "$ident" "$text")
+              ;;
+            string)
+              toml_get value "$name" "$sub"
+              [[ -n ${value//[[:space:]]/} ]] || die "'$ident' must be a non-empty command or a list of target names"
+              PROJECT_RECORDS+=(entry "$ident" "$value")
+              ;;
+            *)
+              die "'$ident' must be a non-empty command or a list of target names"
+              ;;
+          esac
+        done
+        TARGET_COUNT=$((${TARGET_COUNT:-0} + 1))
+        ;;
+      *)
+        die "'$name' must be a string"
+        ;;
+    esac
+  done
+  if ((${TARGET_COUNT:-0} == 0)); then
+    die "defines no targets"
+  fi
+}
+
+read_project_config()
+{
+  local raw i kind id text
+  raw=$(
+    cat -- "$CONFIG_FILE"
+    printf x
+  ) || die "Cannot read $CONFIG_FILE"
+  raw=${raw%x}
+  if [[ -n $(LC_ALL=C tr -cd '\000' < "$CONFIG_FILE") ]]; then
+    die "$CONFIG_FILE contains NUL bytes"
+  fi
+  PROJECT_HASH=$(printf '%s' "$raw" | _run_sha256)
+  PROJECT_HASH=${PROJECT_HASH%% *}
+  toml_load_string "$CONFIG_FILE" "$raw" || die "Invalid $CONFIG_FILE: $TOML_ERROR"
+  TARGET_COUNT=0
+  _run_project_records || die "Invalid $CONFIG_FILE"
+
+  for ((i = 0; i < ${#PROJECT_RECORDS[@]}; i += 3)); do
+    kind="${PROJECT_RECORDS[i]}" id="${PROJECT_RECORDS[i + 1]}" text="${PROJECT_RECORDS[i + 2]}"
+    case "$kind" in
+      var)
+        VARS[$id]="$text"
+        VAR_ORDER+=("$id")
+        ;;
+      entry)
+        CMD[$id]="$text"
+        ORDER+=("$id")
+        NAMES[${id%%.*}]=1
+        ;;
+      group)
+        GROUP[$id]="$text"
+        CMD[$id]="[${text// /, }]"
+        ORDER+=("$id")
+        NAMES[${id%%.*}]=1
+        ;;
+    esac
+  done
+}
+
+load_project()
+{
+  find_project_config
+  read_project_config
+}
+
+is_target()
+{
+  local target="$1"
+  [[ $target =~ $TARGET_RE ]] || return 1
+  [[ -v NAMES[${target%%.*}] ]] || return 1
+  [[ -v CMD[$target] ]]
+}
+
+keys_of()
+{
+  local name="$1"
+  local id
+  local -a out=()
+  for id in "${ORDER[@]}"; do
+    if [[ ${id%%.*} == "$name" ]]; then
+      out+=("$id")
+    fi
+  done
+  printf '%s' "${out[*]}"
+}
+
+explain_unknown()
+{
+  local target="$1"
+  local name="${1%%.*}"
+
+  [[ $target =~ $TARGET_RE ]] || usage_die "Invalid target: $target"
+  [[ -v NAMES[$name] ]] || usage_die "Unknown target: $target (see run --list)"
+  usage_die "Unknown target: $target (available: $(keys_of "$name"))"
+}
+
+resolve_target()
+{
+  local target="$1"
+  local depth="$2"
+  local member
+  local -a members=()
+
+  [[ $depth -le 16 ]] || die "Target groups nest too deeply near '$target' (cycle?)"
+  is_target "$target" || explain_unknown "$target"
+  if [[ -v GROUP[$target] ]]; then
+    read -ra members <<< "${GROUP[$target]}"
+    for member in "${members[@]}"; do
+      resolve_target "$member" $((depth + 1))
+    done
+    return
+  fi
+  if [[ ! -v SEEN[$target] ]]; then
+    SEEN[$target]=1
+    RESOLVED+=("$target")
+  fi
+}
+
+split_requested()
+{
+  local word
+  local i=0
+
+  [[ ${#REQUESTED[@]} -gt 0 ]] || return 0
+  is_target "${REQUESTED[0]}" || explain_unknown "${REQUESTED[0]}"
+  TARGETS+=("${REQUESTED[0]}")
+  i=1
+  while [[ $i -lt ${#REQUESTED[@]} ]]; do
+    word="${REQUESTED[$i]}"
+    if [[ $word == "--" ]]; then
+      i=$((i + 1))
+      break
+    fi
+    is_target "$word" || break
+    TARGETS+=("$word")
+    i=$((i + 1))
+  done
+  ARGS=("${REQUESTED[@]:i}")
+}
+
+DENIED_VAR_RE='^(BASH_ENV|ENV|BASHOPTS|SHELLOPTS|PATH|IFS|PS4|PROMPT_COMMAND|GLOBIGNORE|CDPATH|HOME|SHELL|UID|EUID|PPID|LD_.*|DYLD_.*)$'
+
+check_variable_names()
+{
+  local name
+  for name in "$@"; do
+    if [[ $name =~ $DENIED_VAR_RE ]]; then
+      die "Variable $name cannot be set from run.toml or --set: it changes how commands run."
+    fi
+  done
+}
+
+command_takes_args()
+{
+  local c=$1 last lastline
+  c=${c%"${c##*[![:space:]]}"}
+  last=${c: -1}
+  case $last in
+    '&' | '|' | ';' | $'\\') return 1 ;;
+  esac
+  lastline=${c##*$'\n'}
+  [[ $lastline != *'#'* ]]
+}
+
+apply_variables()
+{
+  local name assignment
+
+  check_variable_names "${VAR_ORDER[@]}"
+  for name in "${VAR_ORDER[@]}"; do
+    if [[ -z ${!name+x} ]]; then
+      export "$name=${VARS[$name]}"
+    fi
+  done
+  for assignment in "${SET_VARS[@]}"; do
+    export "${assignment%%=*}=${assignment#*=}"
+  done
+}
+
+list_project()
+{
+  local id name width=0
+
+  if [[ ${#VAR_ORDER[@]} -gt 0 ]]; then
+    printf 'Variables (%s):\n' "$CONFIG_FILE"
+    for name in "${VAR_ORDER[@]}"; do
+      printf '  %s%s%s = %s\n' "$C_VAR" "$name" "$C_RESET" "${!name}"
+    done
+    printf '\n'
+  fi
+  for id in "${ORDER[@]}"; do
+    if [[ ${#id} -gt $width ]]; then
+      width=${#id}
+    fi
+  done
+  printf 'Targets:\n'
+  for id in "${ORDER[@]}"; do
+    printf '  %s%s%s%*s  %s\n' "$C_TARGET" "$id" "$C_RESET" $((width - ${#id})) "" "${CMD[$id]}"
+  done
+}
+
+print_targets()
+{
+  local id
+  for id in "${ORDER[@]}"; do
+    printf '%s\t%s\n' "$id" "${CMD[$id]}"
+  done
+}
+
+stop_children()
+{
+  local pid alive attempt
+
+  [[ $STOPPING -eq 0 ]] || return 0
+  STOPPING=1
+  trap - INT TERM
+  log_info "Stopping ${CHILD_LABELS[*]}"
+  for pid in "${CHILD_PIDS[@]}"; do
+    kill -TERM -- "-$pid" 2> /dev/null || true
+  done
+  for ((attempt = 0; attempt < 10; attempt++)); do
+    alive=0
+    for pid in "${CHILD_PIDS[@]}"; do
+      if kill -0 -- "-$pid" 2> /dev/null; then
+        alive=1
+      fi
+    done
+    [[ $alive -eq 1 ]] || break
+    sleep 0.3
+  done
+  for pid in "${CHILD_PIDS[@]}"; do
+    kill -KILL -- "-$pid" 2> /dev/null || true
+  done
+  wait 2> /dev/null || true
+}
+
+echo_command()
+{
+  local prefix="$1"
+  local command="$2"
+
+  printf '%s%s$%s %s\n' "$prefix" "$E_DIM" "$E_RESET" "$command" >&2
+}
+
+run_single()
+{
+  local id="$1"
+  local status=0 shown
+  if ((${#ARGS[@]})) && ! command_takes_args "${CMD[$id]}"; then
+    log_error "$id: cannot append arguments after a command that ends with an operator or a comment"
+    return 2
+  fi
+
+  shown="${CMD[$id]}$( ((${#ARGS[@]})) && printf ' %q' "${ARGS[@]}")"
+  write_log_file "Run" "$id: $shown"
+  echo_command "" "$shown"
+  "$BASH" -c "${CMD[$id]}"' "$@"' "$id" "${ARGS[@]}" || status=$?
+  return "$status"
+}
+
+run_parallel()
+{
+  local id prefix color width=0 index status rc=0
+  local -a palette=(36 35 33 32 34 31 96 95 93 92)
+
+  for id in "${RESOLVED[@]}"; do
+    CHILD_LABELS+=("$id")
+    if [[ ${#id} -gt $width ]]; then
+      width=${#id}
+    fi
+  done
+
+  trap 'stop_children; exit 130' INT
+  trap 'stop_children; exit 143' TERM
+  RUN_STATUS_DIR=$(mktemp -d "${TMPDIR:-/tmp}/run-status.XXXXXX") || die "Cannot create a status directory"
+  set -m
+  log_info "Running ${CHILD_LABELS[*]} in parallel; Ctrl+C stops all"
+
+  for index in "${!RESOLVED[@]}"; do
+    id="${RESOLVED[$index]}"
+    write_log_file "Run" "$id: ${CMD[$id]}"
+    if [[ $COLOR_STDERR == true ]]; then
+      printf -v prefix '\033[1;%sm%-*s |\033[0m ' "${palette[index % ${#palette[@]}]}" "$width" "$id"
+    else
+      printf -v prefix '%-*s | ' "$width" "$id"
+    fi
+    echo_command "$prefix" "${CMD[$id]}"
+    if [[ $COLOR_STDOUT == true ]]; then
+      color="${palette[index % ${#palette[@]}]}"
+      printf -v prefix '\033[1;%sm%-*s |\033[0m' "$color" "$width" "$id"
+    else
+      printf -v prefix '%-*s |' "$width" "$id"
+    fi
+    (
+      trap - ERR INT TERM EXIT
+      set +e
+      if [[ $COLOR_STDOUT == true ]]; then
+        export FORCE_COLOR=1
+      fi
+      "$BASH" -c "${CMD[$id]}" "$id" 2>&1 | while IFS= read -r out_line || [[ -n $out_line ]]; do printf '%s %s\n' "$prefix" "$out_line"; done
+      status=${PIPESTATUS[0]}
+      if [[ $status -ne 0 && $status -ne 130 && $status -ne 143 ]]; then
+        printf '%s exited with status %s\n' "$prefix" "$status" >&2
+      fi
+      printf '%s' "$status" > "$RUN_STATUS_DIR/$index"
+      exit "$status"
+    ) &
+    CHILD_PIDS+=("$!")
+  done
+
+  local -a seen=()
+  local seen_count=0
+  for ((index = 0; index < ${#CHILD_PIDS[@]}; index++)); do
+    seen[index]=0
+  done
+  while ((seen_count < ${#CHILD_PIDS[@]})); do
+    wait -n 2> /dev/null || true
+    if [[ -z $(jobs -rp) ]]; then
+      break
+    fi
+    for index in "${!CHILD_PIDS[@]}"; do
+      [[ ${seen[index]} -eq 0 && -f $RUN_STATUS_DIR/$index ]] || continue
+      seen[index]=1
+      seen_count=$((seen_count + 1))
+      status=$(cat -- "$RUN_STATUS_DIR/$index")
+      write_log_file "Exit" "${CHILD_LABELS[$index]}: $status"
+      if [[ $status -ne 0 && $rc -eq 0 ]]; then
+        rc=$status
+        if [[ $RUN_ON_ERROR == stop ]]; then
+          log_warn "${CHILD_LABELS[$index]} failed; stopping the other targets"
+          stop_children
+        fi
+      fi
+    done
+  done
+  wait 2> /dev/null || true
+  return "$rc"
+}
+
+get_trust_store_path()
+{
+  printf '%s\n' "$(get_xdg_state_home)/run/trusted"
+}
+
+# A project file runs its commands only after the user has trusted this exact
+# content at this exact path. The store keeps one "sha256  path" line per file.
+is_trusted_project()
+{
+  local -r store="$(get_trust_store_path)"
+
+  [[ -f $store && ! -L $store && -O $store ]] || return 1
+  ! is_group_or_other_writable "$store" || return 1
+  grep -qxF -- "$PROJECT_HASH  $CONFIG_FILE" "$store"
+}
+
+record_trusted_project()
+{
+  if ((DRY_RUN)); then
+    log_dry "record trust for this project file"
+    return 0
+  fi
+  local -r store="$(get_trust_store_path)"
+  [[ $CONFIG_FILE != *$'\n'* ]] || die "Refusing to trust a project path that contains a newline."
+
+  (umask 077 && mkdir -p -- "${store%/*}" && printf '%s  %s\n' "$PROJECT_HASH" "$CONFIG_FILE" >> "$store") \
+    || die "Cannot record trust in $store"
+}
+
+require_trusted_project()
+{
+  local id answer name
+
+  check_variable_names "${VAR_ORDER[@]}"
+  if is_trusted_project; then
+    return 0
+  fi
+  if [[ $TRUST_PROJECT -eq 1 ]]; then
+    record_trusted_project
+    log_info "$(printf 'Trusted project file: %q' "$CONFIG_FILE")"
+    return 0
+  fi
+  if [[ ! -t 0 ]]; then
+    die "$(printf '%q is not trusted yet. Review it with run --list, then run it once in a terminal, or add --trust.' "$CONFIG_FILE")"
+  fi
+
+  printf '%s has not been trusted yet. Running it would execute:\n' "$CONFIG_FILE" >&2
+  for id in "${RESOLVED[@]}"; do
+    printf '  %s: %s\n' "$id" "${CMD[$id]}" >&2
+  done
+  for name in "${VAR_ORDER[@]}"; do
+    printf '  variable %s = %q\n' "$name" "${VARS[$name]}" >&2
+  done
+  read -r -p 'Trust this file and run these commands? [y/N] ' answer || answer=
+  case "$answer" in
+    y | Y | yes | YES)
+      record_trusted_project
+      log_info "$(printf 'Trusted project file: %q' "$CONFIG_FILE")"
+      ;;
+    *) die "Not trusted; nothing was run." ;;
+  esac
+}
+
+run_targets()
+{
+  local id status=0
+
+  if [[ ${EUID:-$(id -u)} -eq 0 ]]; then
+    die "Do not run as root. Run as a regular user."
+  fi
+
+  split_requested
+  for id in "${TARGETS[@]}"; do
+    resolve_target "$id" 0
+  done
+  if [[ ${#RESOLVED[@]} -gt 1 && ${#ARGS[@]} -gt 0 ]]; then
+    usage_die "Extra arguments only apply to a single command; '${TARGETS[*]}' runs ${#RESOLVED[@]}"
+  fi
+  if [[ $DRY_RUN -eq 0 ]]; then
+    require_trusted_project
+  fi
+
+  apply_variables
+  cd -- "$PROJECT_DIR" || die "Cannot enter project directory: $PROJECT_DIR"
+
+  if [[ $DRY_RUN -eq 1 ]]; then
+    for id in "${VAR_ORDER[@]}"; do
+      log_dry "$id=${!id}"
+    done
+    for id in "${RESOLVED[@]}"; do
+      log_dry "$id: ${CMD[$id]}$( ((${#ARGS[@]})) && printf ' %q' "${ARGS[@]}")"
+    done
+    return 0
+  fi
+
+  if [[ ${#RESOLVED[@]} -eq 1 ]]; then
+    run_single "${RESOLVED[0]}" || status=$?
+  else
+    run_parallel || status=$?
+  fi
+  return "$status"
+}
+
+parse_args()
+{
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      -n | --dry-run) DRY_RUN=1 ;;
+      --trust) TRUST_PROJECT=1 ;;
+      -l | --list) set_action list ;;
+      --targets) set_action targets ;;
+      --init) set_action init ;;
+      -f | --file)
+        shift
+        [[ $# -gt 0 && -n $1 ]] || usage_die "Missing value for --file."
+        CONFIG_FILE="$1"
+        ;;
+      --file=*)
+        [[ -n ${1#*=} ]] || usage_die "Missing value for --file."
+        CONFIG_FILE="${1#*=}"
+        ;;
+      -s | --set)
+        shift
+        [[ $# -gt 0 ]] || usage_die "Missing value for --set."
+        [[ $1 == *=* && ${1%%=*} =~ $VAR_RE ]] || usage_die "Invalid --set value (expected NAME=VALUE): $1"
+        check_variable_names "${1%%=*}"
+        SET_VARS+=("$1")
+        ;;
+      --set=*)
+        [[ ${1#*=} == *=* && ${1#*=} =~ ^[A-Z_][A-Z0-9_]*= ]] || usage_die "Invalid --set value (expected NAME=VALUE): ${1#*=}"
+        SET_VARS+=("${1#*=}")
+        ;;
+      --disable-log)
+        DISABLE_LOG=1
+        DISABLE_LOG_FROM_CLI=1
+        ;;
+      -c | --gen-config) set_action gen-config ;;
+      --install-completions=*) set_install_completions "${1#*=}" ;;
+      --install-completions)
+        shift
+        [[ $# -gt 0 ]] || usage_die "Missing value for --install-completions."
+        set_install_completions "$1"
+        ;;
+      -i | --install) set_action install ;;
+      -r | --reinstall) set_action reinstall ;;
+      -u | --update) set_action update ;;
+      -x | --uninstall) set_action uninstall ;;
+      -p | --purge) set_action purge ;;
+      -h | --help) set_action help ;;
+      --)
+        shift
+        REQUESTED+=("$@")
+        break
+        ;;
+      -*) usage_die "Unknown option: $1" ;;
+      *)
+        if [[ -n $ACTION && $ACTION != help ]]; then
+          usage_die "Unexpected operand for --$ACTION: $1"
+        fi
+        REQUESTED+=("$@")
+        break
+        ;;
+    esac
+    shift
+  done
+}
+
+main()
+{
+  local status=0
+
+  init_colors
+  tool_color_init
+  RUN_COMMAND="$(format_command "$0" "$@")"
+  parse_args "$@"
+  if [[ -z $ACTION && ${#REQUESTED[@]} -eq 0 && $INSTALL_COMPLETIONS_FROM_CLI -eq 0 ]]; then
+    ACTION="list"
+  fi
+  case "$ACTION" in
+    help | targets | list | init | install | reinstall | update | uninstall | purge | gen-config) DISABLE_LOG=1 ;;
+    "")
+      if [[ $INSTALL_COMPLETIONS_FROM_CLI -eq 1 ]]; then
+        DISABLE_LOG=1
+      else
+        preload_config
+      fi
+      ;;
+    *) preload_config ;;
+  esac
+  init_logging || true
+  write_log_header
+  trap 'write_log_footer "$?"' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'on_err "$?" "${LINENO}" "${BASH_COMMAND}"' ERR
+
+  if [[ $ACTION == "help" ]]; then
+    show_help
+    exit $?
+  fi
+
+  if [[ -z $ACTION && $INSTALL_COMPLETIONS_FROM_CLI -eq 1 ]]; then
+    validate_install_bases
+    if [[ ${#REQUESTED[@]} -gt 0 ]]; then
+      usage_die "Unexpected operand for --install-completions: ${REQUESTED[0]}"
+    fi
+    require_install_cmd
+    install_completions install
+    exit 0
+  fi
+
+  case "$ACTION" in
+    install | reinstall | update | uninstall | purge | gen-config)
+      validate_install_bases
+      case "$ACTION" in
+        install) install_self ;;
+        reinstall) reinstall_self ;;
+        update) update_self ;;
+        uninstall) uninstall_self ;;
+        purge) purge_self ;;
+        gen-config) generate_config ;;
+      esac
+      exit 0
+      ;;
+    init)
+      init_project_config
+      exit 0
+      ;;
+    targets)
+      trap - ERR
+      load_project 2> /dev/null
+      print_targets
+      exit 0
+      ;;
+    list)
+      load_project
+      apply_variables
+      list_project
+      exit 0
+      ;;
+    "") ;;
+    *) die "Internal error: unsupported action '$ACTION'" ;;
+  esac
+
+  load_project
+  run_targets || status=$?
+  trap - ERR
+  return "$status"
+}
+
+main "$@"

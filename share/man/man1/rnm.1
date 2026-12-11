@@ -1,0 +1,172 @@
+.TH RNM 1 "2026-11-12" "rnm 2.0.0" "User Commands"
+.SH NAME
+rnm \- rename files and directories to one case style, with rollback
+.SH SYNOPSIS
+.B rnm
+.RI [ OPTIONS ] " DIRECTORY"
+.br
+.B rnm
+.RI \-\-rollback " [ID|last] " [ \-n ]
+.br
+.B rnm
+.B \-\-history
+.SH DESCRIPTION
+.B rnm
+renames every entry under
+.I DIRECTORY
+to a case style. It first computes the complete plan, then applies it. The plan
+is what
+.B \-n
+prints, and it is the same plan the real run uses.
+.PP
+Entries are renamed deepest first, so every planned path is still valid when
+it is used. Before the first rename, the whole plan is written to a journal.
+Each step is recorded before and after it runs. A later
+.B \-\-rollback
+uses the journal together with the filesystem: it moves each entry back only
+when the entry at the new name is the same file (same device and inode) that
+was renamed. Rollback therefore works after an interrupt, a crash or a
+.B SIGKILL
+in the middle of a run, and it never overwrites a file it does not recognise.
+.PP
+Hidden entries (names beginning with a dot), and by default
+.B LICENSE*
+and
+.B README*
+files, are left alone. Symbolic links are renamed, but their targets are not
+rewritten.
+.SH OPTIONS
+.TP
+.BR \-n ", " \-\-dry\-run
+Print the plan and change nothing. No journal and no lock are created.
+.TP
+.BI \-\-kebab\-case ", " \-\-snake\-case ", " \-\-camel\-case ", " \-\-pascal\-case ", " \-\-screaming\-snake\-case
+Choose the case style. The default is kebab-case, or
+.B rnm.case
+from the configuration.
+.TP
+.BI \-\-rollback " [ID]"
+Restore a previous run. Without an ID, or with
+.BR last ,
+the most recent run is used. With
+.BR \-n ,
+show what would be restored. Rollback is idempotent: running it again on a
+restored tree reports that every entry is already in place.
+.TP
+.B \-\-force
+With
+.BR \-\-rollback ,
+restore an entry even when the file at its new name has a different identity.
+Use this only after checking that file.
+.TP
+.B \-\-history
+List recorded runs, with the number of steps and the result of each.
+.TP
+.B \-\-disable\-log
+Do not write log files. The journal is still written, because rollback needs it.
+.TP
+.BI \-\-config " FILE"
+Read settings from
+.IR FILE .
+.TP
+.BR \-c ", " \-\-gen\-config
+Write a default configuration file. An existing file is never overwritten.
+.TP
+.BR \-i ", " \-\-install ", " \-r ", " \-\-reinstall ", " \-u ", " \-\-update
+Install, reinstall or update the installed copy, as for
+.BR mnn (1).
+.TP
+.BR \-x ", " \-\-uninstall ", " \-p ", " \-\-purge
+Remove the installed copy, or also remove the configuration and journals.
+.TP
+.BR \-V ", " \-h
+Print the version or this help.
+.SH CASE STYLES
+Words are split at spaces, punctuation, control characters and case changes.
+Non-ASCII letters are kept as they are in every style, so names come out the
+same in every locale.
+.TP
+.B kebab
+.IR my\-photo\-2024.jpg
+.TP
+.B snake
+.IR my_photo_2024.jpg
+.TP
+.B camel
+.IR myPhoto2024.jpg
+.TP
+.B pascal
+.IR MyPhoto2024.jpg
+.TP
+.B screaming_snake
+.IR MY_PHOTO_2024.JPG
+.PP
+The extension is lower-cased. Names that reduce to nothing are skipped. When a
+planned name is already taken, a numeric suffix is added before the extension,
+for example
+.IR a\-b\-1.txt .
+.SH CONFIGURATION
+Settings are read from
+.I ~/.config/rnm/config.toml
+(or
+.BR XDG_CONFIG_HOME/rnm/config.toml ).
+The file is TOML 1.1 with snake_case keys.
+.PP
+.nf
+schema = 1
+
+[core]
+log = true
+log_retention = 14
+
+[rnm]
+case = "kebab"
+
+[rnm.filter]
+exclude = [".*", "LICENSE*", "README*"]
+include = []
+
+[rnm.history]
+keep = 20
+.fi
+.PP
+.B rnm.filter.include
+overrides
+.BR exclude .
+.B rnm.history.keep
+is the number of journals kept; older journals are removed after a successful run.
+.SH FILES
+.TP
+.I ~/.local/state/rnm/journal/
+Run journals, one file per run, readable only by you.
+.TP
+.I ~/.local/state/rnm/rnm.lock
+Lock held while a run or rollback is active.
+.SH EXIT STATUS
+.TP
+.B 0
+Success, or nothing to do.
+.TP
+.B 1
+A step failed, or rollback found a conflict.
+.TP
+.B 2
+Usage error.
+.TP
+.B 78
+Configuration error.
+.TP
+.B 130
+Interrupted by SIGINT. The journal records how far the run got.
+.TP
+.B 143
+Terminated by SIGTERM.
+.SH SEE ALSO
+.BR mnn (1),
+.BR run (1)
+.SH BUGS
+Rollback needs GNU or BSD
+.B stat
+for identity checks. Case-only renames on case-insensitive filesystems are
+detected by inode, but are rolled back only when both names are visible to
+the same directory listing.
