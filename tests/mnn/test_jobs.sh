@@ -3,7 +3,7 @@ set -uo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 # shellcheck source=../lib/assert.sh
 source -- "$ROOT/tests/lib/assert.sh"
-source -- "$ROOT/lib/schedule.sh"
+source -- "$ROOT/lib/std/core.sh"; std::core::import mnn/schedule
 MNN=$ROOT/bin/mnn
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/mnnjobs.XXXXXX")
@@ -91,7 +91,7 @@ if command -v systemd-analyze > /dev/null 2>&1; then
   assert_eq 0 "$?" "systemd-analyze accepts the rendered MNN service"
 fi
 year_now=$(date +%Y)
-sched_next_due yearly "$(date +%s)" 0 0 0 ""
+mnn::schedule::next_due yearly "$(date +%s)" 0 0 0 ""
 assert_eq "$(date -d "$((year_now + 1))-01-01 00:00:00" +%s)" "$_SCH_NEXT" "yearly jobs resolve to next January"
 
 run schedule render --backend launchd
@@ -283,29 +283,29 @@ assert_contains "Environment=\"PATH=" "$(cat "$WORK/out")" "service units carry 
 assert_contains "$WORK/bin" "$(cat "$WORK/out")" "service PATH includes the user's command directories"
 
 cat > "$WORK/scheduler-all-test.sh" << 'BASH'
-source "$ROOT/lib/mnn-jobs.sh"
+source "$ROOT/lib/std/core.sh"; std::core::import mnn/jobs
 JOB_NAMES=(first second disabled)
 declare -A JOB_INDEX=([first]=0 [second]=1 [disabled]=2)
 MNN_STOP=0
-cfg_get() { return 1; }
-log_info() { :; }
-log_warn() { :; }
-tool_try_lock() { return 0; }
-tool_unlock() { return 0; }
-mj_job_get() {
+std::config::get() { return 1; }
+std::log::info() { :; }
+std::log::warn() { :; }
+std::lock::try() { return 0; }
+std::lock::release() { return 0; }
+mnn::jobs::job_get() {
   if [[ $2 == enabled ]]; then
     [[ $1 != disabled ]] && _MJ_VAL=true || _MJ_VAL=false
   fi
 }
-mj_job_next_due() { _MJ_NEXT_DUE=$(($2 + 1)); }
-mj_read_state() { _MJ_LAST_RUN=0; }
+mnn::jobs::job_next_due() { _MJ_NEXT_DUE=$(($2 + 1)); }
+mnn::jobs::read_state() { _MJ_LAST_RUN=0; }
 count=0
-mj_run_job() {
+mnn::jobs::run_job() {
   printf '%s\n' "$1" >> "$OUT"
   count=$((count + 1))
   ((count == 2)) && MNN_STOP=1
 }
-mj_scheduler_all
+mnn::jobs::scheduler_all
 [[ $? == 130 ]]
 [[ $(sort "$OUT") == $'first\nsecond' ]]
 BASH

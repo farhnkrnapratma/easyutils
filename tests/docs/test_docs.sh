@@ -38,7 +38,7 @@ assert_contains "core.log" "$RUN_MAN" "run man documents core.log"
 assert_contains "core.on_error" "$RUN_MAN" "run man documents core.on_error"
 assert_false "run man no longer presents disable-log as the setting" grep -q '^\.B disable-log$' "$ROOT/share/man/man1/run.1"
 
-registry=$(bash -c 'source "'"$ROOT"'/lib/tool.sh"; source "'"$ROOT"'/lib/toml.sh"; source "'"$ROOT"'/lib/mnn-targets.sh"; mnn_register_all; printf "%s\n" "${MNN_ORDER[@]}"')
+registry=$(bash -c 'source "'"$ROOT"'/lib/std/core.sh"; std::core::import term log cli fs proc lock xdg; source "'"$ROOT"'/lib/std/core.sh"; std::core::import toml; source "'"$ROOT"'/lib/std/core.sh"; std::core::import mnn/targets; mnn::targets::register_all; printf "%s\n" "${MNN_ORDER[@]}"')
 while IFS= read -r target; do
   [[ -n $target ]] || continue
   assert_true "mnn man lists target $target" grep -qF -- "$target" "$ROOT/share/man/man1/mnn.1"

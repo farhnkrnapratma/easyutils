@@ -36,16 +36,17 @@ assert_eq 0 "$?" "the lock is released when the holder exits"
 
 bash -c '
   source "$1"
+  std::core::import lock
   command() {
     if [[ $1 == -v && $2 == flock ]]; then return 1; fi
     builtin command "$@"
   }
-  tool_try_lock "$2" || exit 10
-  tool_try_lock "$2" && exit 11
-  tool_unlock || exit 12
-  tool_try_lock "$2" || exit 13
-  tool_unlock || exit 14
-' _ "$ROOT/lib/tool.sh" "$LOCK"
+  std::lock::try "$2" || exit 10
+  std::lock::try "$2" && exit 11
+  std::lock::release || exit 12
+  std::lock::try "$2" || exit 13
+  std::lock::release || exit 14
+' _ "$ROOT/lib/std/core.sh" "$LOCK"
 assert_eq 0 "$?" "fallback lock contention is nonfatal and the lock can be reacquired"
 
 printf '#!/bin/sh\ncase "$*" in *list*) exit 0 ;; esac\nif [ -f "%s/once" ]; then exit 0; fi\ntouch "%s/once"\nsleep 317\n' "$WORK" "$WORK" > "$WORK/bin/uv"

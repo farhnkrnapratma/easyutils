@@ -1,7 +1,11 @@
+# SPDX-FileCopyrightText: 2026 Farhan Kurnia Pratama
+#
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 # shellcheck shell=bash
 # shellcheck disable=SC2034
-[[ ${_NOTIFY_SH_LOADED-} == 1 ]] && return 0
-_NOTIFY_SH_LOADED=1
+[[ ${_STD_NOTIFY_LOADED-} == 1 ]] && return 0
+_STD_NOTIFY_LOADED=1
 
 NOTIFY_BACKEND=${NOTIFY_BACKEND:-auto}
 NOTIFY_APP=${NOTIFY_APP:-mnn}
@@ -9,7 +13,7 @@ NOTIFY_ICON=${NOTIFY_ICON:-software-update-available}
 NOTIFY_EXPIRE_MS=${NOTIFY_EXPIRE_MS:-8000}
 NOTIFY_TIMEOUT=${NOTIFY_TIMEOUT:-5}
 
-notify_sanitize()
+std::notify::sanitize()
 {
   local s=$1 max=${2:-200}
   s=$(printf '%s' "$s" | LC_ALL=C tr -d '\000-\010\013-\037\177')
@@ -22,7 +26,7 @@ notify_sanitize()
   _NOTIFY_CLEAN=$s
 }
 
-notify_session_bus()
+std::notify::session_bus()
 {
   local uid bus
   uid=$(id -u)
@@ -60,7 +64,7 @@ _notify_detect()
   for cmd in notify-send gdbus kdialog; do
     if command -v "$cmd" > /dev/null 2>&1; then
       case $cmd in
-        notify-send) _NOTIFY_CHOSEN=notify_send ;;
+        notify-send) _NOTIFY_CHOSEN=std::notify::send ;;
         gdbus) _NOTIFY_CHOSEN=dbus ;;
         kdialog) _NOTIFY_CHOSEN=kdialog ;;
       esac
@@ -80,7 +84,7 @@ _notify_argv()
     critical) urg_num=2 ;;
   esac
   case $backend in
-    notify_send)
+    std::notify::send)
       _NOTIFY_ARGV=(notify-send --app-name="$NOTIFY_APP" --urgency="$urgency" --expire-time="$NOTIFY_EXPIRE_MS" --icon="$NOTIFY_ICON" -h "string:x-canonical-private-synchronous:$tag" -- "$title" "$body")
       ;;
     dbus)
@@ -102,21 +106,21 @@ _notify_argv()
   esac
 }
 
-notify_send()
+std::notify::send()
 {
   local title body urgency=${1:-low} tag=${2:-mnn}
   local -a cmd=()
-  notify_sanitize "$3" 120
+  std::notify::sanitize "$3" 120
   title=$_NOTIFY_CLEAN
-  notify_sanitize "$4" 2000
+  std::notify::sanitize "$4" 2000
   body=$_NOTIFY_CLEAN
   _notify_detect
   _notify_argv "$_NOTIFY_CHOSEN" "$title" "$body" "$urgency" "$tag"
   if ((${#_NOTIFY_ARGV[@]} == 0)); then
     return 0
   fi
-  if [[ $_NOTIFY_CHOSEN == dbus || $_NOTIFY_CHOSEN == notify_send || $_NOTIFY_CHOSEN == kdialog ]]; then
-    notify_session_bus > /dev/null 2>&1 || true
+  if [[ $_NOTIFY_CHOSEN == dbus || $_NOTIFY_CHOSEN == std::notify::send || $_NOTIFY_CHOSEN == kdialog ]]; then
+    std::notify::session_bus > /dev/null 2>&1 || true
   fi
   if ((${NOTIFY_DRY_RUN:-0})); then
     printf '%s\n' "${_NOTIFY_ARGV[*]}"

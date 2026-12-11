@@ -15,7 +15,7 @@ if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4))); 
 fi
 
 : "${LOG_TAG:=setup}"
-: "${DRY_RUN:=0}"
+: "${STD_DRY_RUN:=0}"
 : "${BACKUP_SUFFIX:=.bak.$(date '+%Y%m%d%H%M%S')}"
 INSTALL_TMP=
 
@@ -100,7 +100,7 @@ install_file()
     current=$(stat -c '%a' -- "$dest")
     if [[ $current == "${mode#0}" ]]; then
       log "Up to date: $dest"
-    elif ((DRY_RUN)); then
+    elif ((STD_DRY_RUN)); then
       log "[dry-run] Would change mode of $dest from $current to $mode"
     elif chmod -- "$mode" "$dest"; then
       log "Changed mode of $dest from $current to $mode"
@@ -111,7 +111,7 @@ install_file()
     return 0
   fi
 
-  if ((DRY_RUN)); then
+  if ((STD_DRY_RUN)); then
     [[ ! -f $dest ]] || log "[dry-run] Would back up $dest -> $dest$BACKUP_SUFFIX"
     log "[dry-run] Would install $label -> $dest (mode $mode)"
     return 0

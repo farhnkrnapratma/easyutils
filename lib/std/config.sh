@@ -1,11 +1,13 @@
+# SPDX-FileCopyrightText: 2026 Farhan Kurnia Pratama
+#
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 # shellcheck shell=bash
 # shellcheck disable=SC2034
-[[ ${_CONFIG_SH_LOADED-} == 1 ]] && return 0
-_CONFIG_SH_LOADED=1
+[[ ${_STD_CONFIG_LOADED-} == 1 ]] && return 0
+_STD_CONFIG_LOADED=1
+std::core::import toml
 
-_CFG_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-# shellcheck source=toml.sh
-source -- "$_CFG_DIR/toml.sh"
 
 declare -gA CFG_TYPE=()
 declare -gA CFG_DEFAULT=()
@@ -23,7 +25,7 @@ CFG_WARNINGS=()
 _CFG_SNAKE='^[a-z][a-z0-9_]*$'
 _CFG_NAME='^[a-z0-9][a-z0-9_-]*$'
 
-cfg_define()
+std::config::define()
 {
   local key=$1 type=$2 default=$3
   shift 3
@@ -33,7 +35,7 @@ cfg_define()
   CFG_KEYS+=("$key")
 }
 
-cfg_alias()
+std::config::alias()
 {
   local old=$1 new=$2 invert=${3-0}
   CFG_ALIAS[$old]=$new
@@ -149,7 +151,7 @@ _cfg_join_segs()
   printf '%s' "$out"
 }
 
-cfg_load()
+std::config::load()
 {
   local file=$1 path type value dotted key parent i elem n inverted
   CFG_ERROR=
@@ -160,7 +162,7 @@ cfg_load()
   if [[ ! -e $file ]]; then
     return 0
   fi
-  if ! toml_load "$file"; then
+  if ! std::toml::load "$file"; then
     CFG_ERROR=$TOML_ERROR
     return 1
   fi
@@ -221,7 +223,7 @@ cfg_load()
   return 0
 }
 
-cfg_get()
+std::config::get()
 {
   local -n _cgo=$1
   local path=$2 env_name key _cg_val
@@ -246,7 +248,7 @@ cfg_get()
   return 1
 }
 
-cfg_list_get()
+std::config::list_get()
 {
   local -n _clo=$1
   local path=$2 i n
@@ -267,12 +269,12 @@ cfg_list_get()
   return 1
 }
 
-cfg_has_file_value()
+std::config::has_file_value()
 {
   [[ -n ${CFG_VAL[$1]+x} ]]
 }
 
-cfg_duration_seconds()
+std::config::duration_seconds()
 {
   local v=$1 n
   if [[ $v =~ ^([0-9]+)(s|min|h|d)?$ ]]; then

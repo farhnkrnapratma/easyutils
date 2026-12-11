@@ -1,15 +1,19 @@
+# SPDX-FileCopyrightText: 2026 Farhan Kurnia Pratama
+#
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 # shellcheck shell=bash
 # shellcheck disable=SC2034,SC2016
-[[ ${_SCHEDULE_BACKENDS_SH_LOADED-} == 1 ]] && return 0
-_SCHEDULE_BACKENDS_SH_LOADED=1
+[[ ${_MNN_BACKENDS_LOADED-} == 1 ]] && return 0
+_MNN_BACKENDS_LOADED=1
 
-schb_quote()
+mnn::backends::quote()
 {
   local s=$1
   printf "'%s'" "${s//\'/\'\\\'\'}"
 }
 
-schb_render_systemd_scheduler_service()
+mnn::backends::render_systemd_scheduler_service()
 {
   local exec_line=$1 user=$2 group=$3 unit_user=$4 env_lines=${5-}
   printf '[Unit]\nDescription=mnn scheduler\nAfter=network-online.target\n\n[Service]\nType=simple\n'
@@ -29,13 +33,13 @@ schb_render_systemd_scheduler_service()
   fi
 }
 
-schb_render_cron_line()
+mnn::backends::render_cron_line()
 {
   local name=$1 fields=$2 exec_line=$3
   printf '%s %s # mnn:%s\n' "$fields" "$exec_line" "$name"
 }
 
-schb_render_launchd()
+mnn::backends::render_launchd()
 {
   local name=$1 exec_bin=$2
   printf '<?xml version="1.0" encoding="UTF-8"?>\n'
@@ -48,7 +52,7 @@ schb_render_launchd()
   printf '</dict>\n</plist>\n'
 }
 
-schb_render_service_script()
+mnn::backends::render_service_script()
 {
   local init=$1 name=$2 exec_line=$3
   case $init in
@@ -68,7 +72,7 @@ schb_render_service_script()
   esac
 }
 
-schb_detect_init()
+mnn::backends::detect_init()
 {
   if [[ $(uname -s 2> /dev/null) == Darwin ]]; then
     _SCH_INIT=launchd

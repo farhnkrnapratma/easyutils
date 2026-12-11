@@ -1,11 +1,16 @@
+# SPDX-FileCopyrightText: 2026 Farhan Kurnia Pratama
+#
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 # shellcheck shell=bash
 # shellcheck disable=SC2034
-[[ ${_SCHEDULE_SH_LOADED-} == 1 ]] && return 0
-_SCHEDULE_SH_LOADED=1
+[[ ${_MNN_SCHEDULE_LOADED-} == 1 ]] && return 0
+_MNN_SCHEDULE_LOADED=1
+std::core::import config
 
 _SCH_DAYS=(Sun Mon Tue Wed Thu Fri Sat)
 
-sched_parse_dates()
+mnn::schedule::parse_dates()
 {
   local expr=$1 dow day h m
   _SCH_KIND=
@@ -78,11 +83,11 @@ _sched_day_index()
   return 1
 }
 
-sched_systemd_calendar()
+mnn::schedule::systemd_calendar()
 {
   local expr=$1 d i
   local -a names=()
-  sched_parse_dates "$expr" || return 1
+  mnn::schedule::parse_dates "$expr" || return 1
   case $_SCH_KIND in
     hourly | daily | weekly | monthly | yearly) _SCH_CAL=$_SCH_KIND ;;
     daily-at) printf -v _SCH_CAL '*-*-* %02d:%02d:00' "$_SCH_H" "$_SCH_M" ;;
@@ -99,10 +104,10 @@ sched_systemd_calendar()
       ;;
   esac
 }
-sched_cron_fields()
+mnn::schedule::cron_fields()
 {
   local expr=$1 d list=''
-  sched_parse_dates "$expr" || return 1
+  mnn::schedule::parse_dates "$expr" || return 1
   case $_SCH_KIND in
     hourly) _SCH_CRON='0 * * * *' ;;
     daily) _SCH_CRON='0 0 * * *' ;;
@@ -120,12 +125,12 @@ sched_cron_fields()
   esac
 }
 
-sched_duration_seconds()
+mnn::schedule::duration_seconds()
 {
-  cfg_duration_seconds "$1" && _SCH_SECS=$_CFG_SECONDS || return 1
+  std::config::duration_seconds "$1" && _SCH_SECS=$_CFG_SECONDS || return 1
 }
 
-sched_next_due()
+mnn::schedule::next_due()
 {
   local kind=$1 now=$2 h=$3 m=$4 dom=$5 dow_list=$6 i day t dow
   local -a dows=()
@@ -190,12 +195,12 @@ sched_next_due()
     *) return 1 ;;
   esac
 }
-sched_state_dir()
+mnn::schedule::state_dir()
 {
   printf '%s' "$1/jobs"
 }
 
-sched_write_state()
+mnn::schedule::write_state()
 {
   local file=$1 key
   shift

@@ -141,17 +141,17 @@ run_mnn --disable-log -n --parallel uv bun
 assert_eq 0 "$?" "parallel dry run succeeds"
 
 bash -c '
-  source "'"$ROOT"'/lib/tool.sh"
-  source "'"$ROOT"'/lib/toml.sh"
-  source "'"$ROOT"'/lib/mnn-targets.sh"
-  mnn_register_all
+  source "'"$ROOT"'/lib/std/core.sh"; std::core::import term log cli fs proc lock xdg
+  source "'"$ROOT"'/lib/std/core.sh"; std::core::import toml
+  source "'"$ROOT"'/lib/std/core.sh"; std::core::import mnn/targets
+  mnn::targets::register_all
   MNN_HOST_OS=freebsd
-  mnn_os_matches pkg_freebsd && echo yes-freebsd
-  mnn_os_matches pkg_termux || echo no-termux
+  mnn::targets::os_matches pkg_freebsd && echo yes-freebsd
+  mnn::targets::os_matches pkg_termux || echo no-termux
   MNN_HOST_OS=termux
-  mnn_os_matches pkg_termux && echo yes-termux
+  mnn::targets::os_matches pkg_termux && echo yes-termux
   MNN_HOST_OS=linux
-  mnn_os_matches port || echo no-port
+  mnn::targets::os_matches port || echo no-port
 ' > "$WORK/os.out" 2>&1
 assert_contains "yes-freebsd" "$(cat "$WORK/os.out")" "FreeBSD matches the freebsd pkg target"
 assert_contains "no-termux" "$(cat "$WORK/os.out")" "Linux does not match the Termux target"
@@ -159,32 +159,32 @@ assert_contains "yes-termux" "$(cat "$WORK/os.out")" "Termux matches its own tar
 assert_contains "no-port" "$(cat "$WORK/os.out")" "Linux does not match MacPorts"
 
 bash -c '
-  source "'"$ROOT"'/lib/tool.sh"
-  source "'"$ROOT"'/lib/toml.sh"
-  source "'"$ROOT"'/lib/mnn-targets.sh"
-  mnn_available() { [[ $1 == dnf ]]; }
-  mnn_register_all
+  source "'"$ROOT"'/lib/std/core.sh"; std::core::import term log cli fs proc lock xdg
+  source "'"$ROOT"'/lib/std/core.sh"; std::core::import toml
+  source "'"$ROOT"'/lib/std/core.sh"; std::core::import mnn/targets
+  mnn::targets::available() { [[ $1 == dnf ]]; }
+  mnn::targets::register_all
   printf "dnf=%s yum=%s\n" "${MNN_DETECT[dnf]}" "${MNN_DETECT[yum]}"
 ' > "$WORK/rpm-dnf.out" 2>&1
 assert_contains "dnf=dnf yum=" "$(cat "$WORK/rpm-dnf.out")" "DNF suppresses Yum when both are available"
 bash -c '
-  source "'"$ROOT"'/lib/tool.sh"
-  source "'"$ROOT"'/lib/toml.sh"
-  source "'"$ROOT"'/lib/mnn-targets.sh"
-  mnn_available() { return 1; }
-  mnn_register_all
+  source "'"$ROOT"'/lib/std/core.sh"; std::core::import term log cli fs proc lock xdg
+  source "'"$ROOT"'/lib/std/core.sh"; std::core::import toml
+  source "'"$ROOT"'/lib/std/core.sh"; std::core::import mnn/targets
+  mnn::targets::available() { return 1; }
+  mnn::targets::register_all
   printf "yum=%s\n" "${MNN_DETECT[yum]}"
 ' > "$WORK/rpm-yum.out" 2>&1
 assert_contains "yum=yum" "$(cat "$WORK/rpm-yum.out")" "Yum remains the fallback when DNF is unavailable"
 
 bash -c '
-  source "'"$ROOT"'/lib/tool.sh"
-  source "'"$ROOT"'/lib/toml.sh"
-  source "'"$ROOT"'/lib/mnn-targets.sh"
-  mnn_register_all
+  source "'"$ROOT"'/lib/std/core.sh"; std::core::import term log cli fs proc lock xdg
+  source "'"$ROOT"'/lib/std/core.sh"; std::core::import toml
+  source "'"$ROOT"'/lib/std/core.sh"; std::core::import mnn/targets
+  mnn::targets::register_all
   MNN_STEPS=()
   MNN_STEP_SCOPE=()
-  mnn_steps_flatpak
+  mnn::targets::steps_flatpak
   printf "target=%s steps=%s scopes=%s,%s\n" \
     "${MNN_SCOPE[flatpak]}" "${#MNN_STEPS[@]}" \
     "${MNN_STEP_SCOPE[0]}" "${MNN_STEP_SCOPE[1]}"
@@ -204,17 +204,17 @@ printf '#!/bin/sh\nexit 0\n' > "$WORK/trusted/usr/sbin/dnf"
 chmod 755 "$WORK/trusted/usr/sbin/dnf"
 bash -c '
   work=$1
-  source "$2/lib/tool.sh"
-  source "$2/lib/toml.sh"
-  source "$2/lib/mnn-targets.sh"
-  _mnn_trusted_dirs() { _MNN_DIRS=("$work/trusted/usr/sbin" "$work/trusted/usr/bin"); }
-  _mnn_owner_ok() { [[ -f $1 && -x $1 ]]; }
-  mnn_find_elevator mnn || exit 1
+  source "$2/lib/std/core.sh"; std::core::import term log cli fs proc lock xdg
+  source "$2/lib/std/core.sh"; std::core::import toml
+  source "$2/lib/std/core.sh"; std::core::import mnn/targets
+  _mnn_targets_trusted_dirs() { _MNN_DIRS=("$work/trusted/usr/sbin" "$work/trusted/usr/bin"); }
+  _mnn_targets_owner_ok() { [[ -f $1 && -x $1 ]]; }
+  mnn::targets::find_elevator mnn || exit 1
   elevator=$_MNN_RESOLVED
   MNN_SCOPE[dnf]=sudo
   timeout_cmd() { local secs=$1; shift; "$@"; }
   MNN_BACKGROUND=1
-  mnn_updates_available dnf sudo "$elevator" 5 > "$work/precheck.out" 2>&1
+  mnn::targets::updates_available dnf sudo "$elevator" 5 > "$work/precheck.out" 2>&1
   check_status=$?
   printf "elevator=%s\nstatus=%s\n" "$elevator" "$check_status"
 ' _ "$WORK" "$ROOT" > "$WORK/elevator.out" 2>&1

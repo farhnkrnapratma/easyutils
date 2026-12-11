@@ -1,7 +1,11 @@
+# SPDX-FileCopyrightText: 2026 Farhan Kurnia Pratama
+#
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 # shellcheck shell=bash
 # shellcheck disable=SC2295
-[[ ${_TOML_SH_LOADED-} == 1 ]] && return 0
-_TOML_SH_LOADED=1
+[[ ${_STD_TOML_LOADED-} == 1 ]] && return 0
+_STD_TOML_LOADED=1
 
 readonly TOML_SEP=$'\x1f'
 
@@ -952,7 +956,7 @@ _toml_reset()
   _TOML_P=0
 }
 
-toml_load_string()
+std::toml::load_string()
 {
   local LC_ALL=C
   _TOML_LABEL=$1
@@ -965,7 +969,7 @@ toml_load_string()
   fi
 }
 
-toml_load()
+std::toml::load()
 {
   local file=$1 size bytes text
   if [[ ! -f $file || ! -r $file ]]; then
@@ -981,7 +985,7 @@ toml_load()
     TOML_ERROR="$file: NUL bytes are not supported"
     return 1
   fi
-  toml_load_string "$file" "$text"
+  std::toml::load_string "$file" "$text"
 }
 
 _toml_path()
@@ -994,7 +998,7 @@ _toml_path()
   done
 }
 
-toml_type()
+std::toml::type()
 {
   local -n _tto=$1
   shift
@@ -1003,7 +1007,7 @@ toml_type()
   [[ -n $_tto ]]
 }
 
-toml_get()
+std::toml::get()
 {
   local -n _tgo=$1
   shift
@@ -1018,7 +1022,7 @@ toml_get()
   return 1
 }
 
-toml_len()
+std::toml::len()
 {
   local -n _tlo=$1
   shift
@@ -1032,13 +1036,13 @@ toml_len()
   return 1
 }
 
-toml_has()
+std::toml::has()
 {
   _toml_path "$@"
   [[ -n ${TOML_TYPE[$_TOML_R]+x} ]]
 }
 
-toml_keys()
+std::toml::keys()
 {
   local -n _tko=$1
   shift

@@ -1,7 +1,11 @@
+# SPDX-FileCopyrightText: 2026 Farhan Kurnia Pratama
+#
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 # shellcheck shell=bash
 # shellcheck disable=SC2034,SC2004
-[[ ${_JOURNAL_SH_LOADED-} == 1 ]] && return 0
-_JOURNAL_SH_LOADED=1
+[[ ${_STD_JOURNAL_LOADED-} == 1 ]] && return 0
+_STD_JOURNAL_LOADED=1
 
 _jesc()
 {
@@ -23,7 +27,7 @@ _junesc()
   _JUNESC=$s
 }
 
-journal_open_new()
+std::journal::open_new()
 {
   local dir=$1 stamp
   printf -v stamp '%(%Y%m%d-%H%M%S)T' -1
@@ -32,7 +36,7 @@ journal_open_new()
   exec {_JOURNAL_FD}>> "$_JOURNAL_PATH" || return 1
 }
 
-journal_open_append()
+std::journal::open_append()
 {
   local path=$1
   _JOURNAL_PATH=$path
@@ -42,7 +46,7 @@ journal_open_append()
   exec {_JOURNAL_FD}>> "$path" || return 1
 }
 
-journal_close()
+std::journal::close()
 {
   if [[ -n ${_JOURNAL_FD-} ]]; then
     exec {_JOURNAL_FD}>&-
@@ -50,7 +54,7 @@ journal_close()
   fi
 }
 
-journal_put()
+std::journal::put()
 {
   local tag=$1 field line='' f
   shift
@@ -61,14 +65,14 @@ journal_put()
   printf '%s%s\n' "$tag" "$line" >&"$_JOURNAL_FD"
 }
 
-journal_sync()
+std::journal::sync()
 {
   if command -v sync > /dev/null 2>&1; then
     sync -- "$_JOURNAL_PATH" 2> /dev/null || sync
   fi
 }
 
-journal_read()
+std::journal::read()
 {
   local file=$1 line tag rest field
   local -a fields

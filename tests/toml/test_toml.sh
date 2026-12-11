@@ -3,17 +3,17 @@ set -Eeuo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 # shellcheck source=../lib/assert.sh
 source -- "$ROOT/tests/lib/assert.sh"
-# shellcheck source=../../lib/toml.sh
-source -- "$ROOT/lib/toml.sh"
+# shellcheck source=../../lib/std/core.sh
+source -- "$ROOT/lib/std/core.sh"; std::core::import toml
 
 load()
 {
-  toml_load_string test "$1"
+  std::toml::load_string test "$1"
 }
 val()
 {
   local out=
-  toml_get out "$@" || return 1
+  std::toml::get out "$@" || return 1
   printf '%s' "$out"
 }
 
@@ -58,10 +58,10 @@ assert_eq 6 "$(val "$(printf 'p\x1eq')")" "keys: record separator inside key is 
 assert_eq 3 "$(val "")" "keys: empty key segment"
 assert_eq 4 "$(val 'dot.ted')" "keys: quoted dot is not a separator"
 found_keys=()
-toml_keys found_keys
+std::toml::keys found_keys
 keys_joined=$(printf '%s|' "${found_keys[@]}" | LC_ALL=C sort)
-assert_contains "$(printf 'a\x01b|')" "$keys_joined" "keys: toml_keys decodes control char"
-assert_contains "$(printf 'x\x1fy|')" "$keys_joined" "keys: toml_keys decodes unit separator"
+assert_contains "$(printf 'a\x01b|')" "$keys_joined" "keys: std::toml::keys decodes control char"
+assert_contains "$(printf 'x\x1fy|')" "$keys_joined" "keys: std::toml::keys decodes unit separator"
 assert_eq 6 "$((${#found_keys[@]}))" "keys: six root keys listed"
 
 assert_true "numbers: decimal forms" load 'a = 0
@@ -173,7 +173,7 @@ name = "a"
 name = "b"
 [job.extra]
 n = 1'
-toml_len n job && assert_eq 2 "$n" "arrays of tables: length"
+std::toml::len n job && assert_eq 2 "$n" "arrays of tables: length"
 assert_eq b "$(val job 1 name)" "arrays of tables: element field"
 assert_eq 1 "$(val job 1 extra n)" "arrays of tables: sub-table binds to last element"
 assert_false "arrays of tables: header over table rejected" load '[a]
@@ -191,19 +191,19 @@ v = 2
 [[a]]
 [[a.b]]
 v = 3'
-toml_len n a 0 b && assert_eq 2 "$n" "arrays of tables: nested first element length"
-toml_len n a 1 b && assert_eq 1 "$n" "arrays of tables: nested second element length"
+std::toml::len n a 0 b && assert_eq 2 "$n" "arrays of tables: nested first element length"
+std::toml::len n a 1 b && assert_eq 1 "$n" "arrays of tables: nested second element length"
 
 assert_true "arrays: heterogeneous and nested" load 'x = [1, "two", [3.0, 4], [], { k = "v" },]'
-toml_len n x && assert_eq 5 "$n" "arrays: heterogeneous length"
+std::toml::len n x && assert_eq 5 "$n" "arrays: heterogeneous length"
 assert_eq "v" "$(val x 4 k)" "arrays: inline table element"
-toml_len n x 2 && assert_eq 2 "$n" "arrays: nested array length"
+std::toml::len n x 2 && assert_eq 2 "$n" "arrays: nested array length"
 assert_true "arrays: multi-line with comments" load 'y = [
   1, # one
   # comment line
   2,
 ]'
-toml_len n y && assert_eq 2 "$n" "arrays: multi-line with comments"
+std::toml::len n y && assert_eq 2 "$n" "arrays: multi-line with comments"
 assert_false "arrays: missing comma rejected" load 'z = [1 2]'
 assert_false "arrays: leading comma rejected" load 'z = [, 1]'
 
@@ -243,12 +243,12 @@ assert_false "error position: duplicate" load 'a = 1
 a = 2'
 assert_contains "test:2:5: error: duplicate key" "$TOML_ERROR" "error position: duplicate key"
 
-assert_true "api: toml_has and toml_type" load 'a = { b = 1 }'
-assert_true "api: has nested" toml_has a b
-assert_false "api: has missing" toml_has a c
+assert_true "api: std::toml::has and std::toml::type" load 'a = { b = 1 }'
+assert_true "api: has nested" std::toml::has a b
+assert_false "api: has missing" std::toml::has a c
 ty=
-toml_type ty a && assert_eq inline "$ty" "api: inline type"
-toml_type ty a b && assert_eq integer "$ty" "api: scalar type"
+std::toml::type ty a && assert_eq inline "$ty" "api: inline type"
+std::toml::type ty a b && assert_eq integer "$ty" "api: scalar type"
 assert_false "api: get on table fails" val a
 
 test_finish

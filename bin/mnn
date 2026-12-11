@@ -1,49 +1,66 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2034,SC2209
+
+# SPDX-FileCopyrightText: 2026 Farhan Kurnia Pratama
+#
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 if [ -z "${BASH_VERSION:-}" ]; then
-  printf '%s: bash 4.4 or newer is required; run it with bash\n' "mnn" >&2
+  printf '%s: bash 4.4 or newer is required; run it with bash, not sh or zsh\n' "mnn" >&2
   exit 1
 fi
+case ":$SHELLOPTS:" in
+  *:posix:*)
+    printf '%s: bash 4.4 or newer is required; run it with bash, not sh (bash in POSIX mode)\n' "mnn" >&2
+    exit 1
+    ;;
+esac
 if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4))); then
-  for _mnn_alt in /opt/homebrew/bin/bash /opt/local/bin/bash /usr/local/bin/bash; do
-    if [[ -x $_mnn_alt ]] && "$_mnn_alt" -c '((BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4)))' 2> /dev/null; then
-      exec "$_mnn_alt" "$0" "$@"
+  for _eu_alt in /opt/homebrew/bin/bash /opt/local/bin/bash /usr/local/bin/bash; do
+    if [ -x "$_eu_alt" ] && "$_eu_alt" -c '((BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4)))' 2> /dev/null; then
+      exec "$_eu_alt" "$0" "$@"
     fi
   done
   printf '%s: bash 4.4 or newer is required (found %s)\n' "mnn" "$BASH_VERSION" >&2
   exit 1
 fi
 set -Eeuo pipefail
+
+STD_TOOL=mnn
+_eu_lib()
+{
+  local self=${BASH_SOURCE[0]} dir cand
+  while [[ -L $self ]]; do
+    dir=$(cd -P -- "$(dirname -- "$self")" && pwd)
+    self=$(readlink -- "$self")
+    [[ $self == /* ]] || self=$dir/$self
+  done
+  dir=$(cd -P -- "$(dirname -- "$self")" && pwd)
+  for cand in "$dir/../lib" "$dir/../share/easyutils/current/lib" "$dir/../share/easyutils/lib"; do
+    if [[ -f $cand/std/core.sh ]]; then
+      (cd -P -- "$cand" && pwd)
+      return 0
+    fi
+  done
+  return 1
+}
+EASYUTILS_LIB=$(_eu_lib) || {
+  printf '%s: easyutils library not found\n' "$STD_TOOL" >&2
+  exit 1
+}
+# shellcheck source=../lib/std/core.sh
+source -- "$EASYUTILS_LIB/std/core.sh"
+std::core::import term log cli fs proc lock xdg self toml config notify mnn/targets mnn/schedule mnn/backends mnn/sync mnn/jobs
+SCRIPT_PATH=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/${BASH_SOURCE[0]##*/}
 exec 8<&0
 MNN_USER_LOCALE=${LC_ALL:-${LC_CTYPE:-${LANG:-}}}
 export LC_ALL=C
 
 MNN_VERSION=2.0.0
-TOOL=mnn
 if [[ $(id -u) == 0 ]]; then
   printf 'mnn: refusing to run as root\n' >&2
   exit 1
 fi
-SCRIPT_PATH=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/${BASH_SOURCE[0]##*/}
-SCRIPT_DIR=${SCRIPT_PATH%/*}
-
-_mnn_find_lib()
-{
-  local cand
-  for cand in "$SCRIPT_DIR/../lib" "${XDG_DATA_HOME:-$HOME/.local/share}/archive-tools/lib"; do
-    if [[ -f $cand/tool.sh && -f $cand/toml.sh && -f $cand/config.sh && -f $cand/mnn-targets.sh && -f $cand/mnn-jobs.sh ]]; then
-      MNN_LIB=$(cd -- "$cand" && pwd -P)
-      return 0
-    fi
-  done
-  printf 'mnn: library not found (looked in %s and the data directory)\n' "$SCRIPT_DIR/../lib" >&2
-  exit 1
-}
-_mnn_find_lib
-for _mnn_lib_file in tool toml config mnn-targets schedule schedule-backends notify sync mnn-jobs; do
-  # shellcheck source=/dev/null
-  source -- "$MNN_LIB/$_mnn_lib_file.sh"
-done
 
 XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}
 XDG_STATE_HOME=${XDG_STATE_HOME:-$HOME/.local/state}
@@ -58,7 +75,7 @@ MNN_LIB_INSTALL=$MNN_DATA_DIR/lib
 
 ACTION=run
 MNN_STOP=0
-DRY_RUN=0
+STD_DRY_RUN=0
 MNN_VERBOSE=0
 MNN_QUIET=0
 MNN_PROGRESS=0
@@ -79,7 +96,7 @@ _MNN_SYM_OK=+
 _MNN_SYM_ERR=x
 _MNN_SYM_SKIP=-
 _MNN_FRAMES=("|" "/" "-" "\\")
-COLOR_MODE=auto
+STD_COLOR_MODE=auto
 MNN_PARALLEL=0
 MNN_JOBS=4
 MNN_ELEVATE=auto
@@ -104,57 +121,57 @@ RAN_TARGETS=()
 SKIPPED_TARGETS=()
 _MNN_ELEVATOR=
 
-cfg_define schema int 1
-cfg_define core.log bool true
-cfg_define core.log_retention int 14
-cfg_define core.color enum auto auto always never
-cfg_define core.on_error enum continue continue stop
-cfg_define mnn.targets strarray auto
-cfg_define mnn.parallel bool false
-cfg_define mnn.jobs int 16
-cfg_define mnn.elevate enum auto auto never
-cfg_define mnn.target.*.enabled bool true
-cfg_define mnn.target.*.args strarray ''
-cfg_define mnn.target.*.timeout duration 2h
-cfg_define schedule.enable bool false
-cfg_define schedule.backend enum auto auto systemd cron runit openrc dinit sysvinit launchd schtasks
-cfg_define schedule.level enum user user system
-cfg_define schedule.randomized_delay_sec duration 10min
-cfg_define schedule.fixed_random_delay bool true
-cfg_define schedule.persistent bool true
-cfg_define notify.enable bool true
-cfg_define notify.on_success bool true
-cfg_define notify.on_failure bool true
-cfg_define notify.on_start bool false
-cfg_define notify.on_interactive bool false
-cfg_define notify.backend enum auto auto notify_send dbus kdialog osascript termux none
-cfg_define notify.expire_timeout_ms int 8000
-cfg_define notify.app_name string mnn
-cfg_define notify.icon string software-update-available
-cfg_define job.*.name string ''
-cfg_define job.*.enabled bool true
-cfg_define job.*.kind enum mnn mnn vcs rsync
-cfg_define job.*.dates string daily
-cfg_define job.*.targets strarray ''
-cfg_define job.*.vcs enum git git svn hg fossil
-cfg_define job.*.path string ''
-cfg_define job.*.operation enum fetch fetch pull
-cfg_define job.*.source string ''
-cfg_define job.*.destination string ''
-cfg_define job.*.args strarray ''
-cfg_define job.*.delete bool false
-cfg_define job.*.notify.on_success bool true
-cfg_define job.*.notify.on_failure bool true
-cfg_define mnn.custom.*.name string ''
-cfg_define mnn.custom.*.detect string ''
-cfg_define mnn.custom.*.command strarray ''
-cfg_define mnn.verbose bool false
-cfg_define mnn.quiet bool false
-cfg_alias targets mnn.targets
-cfg_alias verbose mnn.verbose
-cfg_alias silent mnn.quiet
-cfg_alias parallel mnn.parallel
-cfg_alias disable-log core.log 1
+std::config::define schema int 1
+std::config::define core.log bool true
+std::config::define core.log_retention int 14
+std::config::define core.color enum auto auto always never
+std::config::define core.on_error enum continue continue stop
+std::config::define mnn.targets strarray auto
+std::config::define mnn.parallel bool false
+std::config::define mnn.jobs int 16
+std::config::define mnn.elevate enum auto auto never
+std::config::define mnn.target.*.enabled bool true
+std::config::define mnn.target.*.args strarray ''
+std::config::define mnn.target.*.timeout duration 2h
+std::config::define schedule.enable bool false
+std::config::define schedule.backend enum auto auto systemd cron runit openrc dinit sysvinit launchd schtasks
+std::config::define schedule.level enum user user system
+std::config::define schedule.randomized_delay_sec duration 10min
+std::config::define schedule.fixed_random_delay bool true
+std::config::define schedule.persistent bool true
+std::config::define notify.enable bool true
+std::config::define notify.on_success bool true
+std::config::define notify.on_failure bool true
+std::config::define notify.on_start bool false
+std::config::define notify.on_interactive bool false
+std::config::define notify.backend enum auto auto std::notify::send dbus kdialog osascript termux none
+std::config::define notify.expire_timeout_ms int 8000
+std::config::define notify.app_name string mnn
+std::config::define notify.icon string software-update-available
+std::config::define job.*.name string ''
+std::config::define job.*.enabled bool true
+std::config::define job.*.kind enum mnn mnn vcs rsync
+std::config::define job.*.dates string daily
+std::config::define job.*.targets strarray ''
+std::config::define job.*.vcs enum git git svn hg fossil
+std::config::define job.*.path string ''
+std::config::define job.*.operation enum fetch fetch pull
+std::config::define job.*.source string ''
+std::config::define job.*.destination string ''
+std::config::define job.*.args strarray ''
+std::config::define job.*.delete bool false
+std::config::define job.*.notify.on_success bool true
+std::config::define job.*.notify.on_failure bool true
+std::config::define mnn.custom.*.name string ''
+std::config::define mnn.custom.*.detect string ''
+std::config::define mnn.custom.*.command strarray ''
+std::config::define mnn.verbose bool false
+std::config::define mnn.quiet bool false
+std::config::alias targets mnn.targets
+std::config::alias verbose mnn.verbose
+std::config::alias silent mnn.quiet
+std::config::alias parallel mnn.parallel
+std::config::alias disable-log core.log 1
 CFG_ENV_PREFIX=MNN_CFG
 
 usage()
@@ -195,7 +212,7 @@ USAGE
 _mnn_set_action()
 {
   if [[ $ACTION != run ]]; then
-    usage_die "only one action may be given"
+    std::cli::usage_die "only one action may be given"
   fi
   ACTION=$1
 }
@@ -204,11 +221,11 @@ _mnn_parse_args()
 {
   local -a args=() parts=()
   local i=0 arg
-  tool_parse_bundled args "$@"
+  std::cli::parse_bundled args "$@"
   while ((i < ${#args[@]})); do
     arg=${args[i]}
     case $arg in
-      -n | --dry-run) DRY_RUN=1 ;;
+      -n | --dry-run) STD_DRY_RUN=1 ;;
       -v | --verbose)
         MNN_VERBOSE=1
         CLI_VERBOSE_SET=1
@@ -223,19 +240,19 @@ _mnn_parse_args()
         ;;
       -j | --jobs)
         i=$((i + 1))
-        [[ ${args[i]-} =~ ^[1-9][0-9]*$ ]] || usage_die "--jobs needs a positive number"
+        [[ ${args[i]-} =~ ^[1-9][0-9]*$ ]] || std::cli::usage_die "--jobs needs a positive number"
         MNN_JOBS=${args[i]}
         ;;
       --config)
         i=$((i + 1))
-        [[ -n ${args[i]-} ]] || usage_die "--config needs a file"
+        [[ -n ${args[i]-} ]] || std::cli::usage_die "--config needs a file"
         MNN_CONFIG=${args[i]}
         ;;
       --color)
         i=$((i + 1))
         case ${args[i]-} in
-          auto | always | never) COLOR_MODE=${args[i]} ;;
-          *) usage_die "--color must be auto, always or never" ;;
+          auto | always | never) STD_COLOR_MODE=${args[i]} ;;
+          *) std::cli::usage_die "--color must be auto, always or never" ;;
         esac
         ;;
       --disable-log)
@@ -245,13 +262,13 @@ _mnn_parse_args()
       --list-targets) _mnn_set_action list ;;
       --run-job)
         i=$((i + 1))
-        [[ -n ${args[i]-} ]] || usage_die "--run-job needs a job name"
+        [[ -n ${args[i]-} ]] || std::cli::usage_die "--run-job needs a job name"
         RUN_JOB=${args[i]}
         _mnn_set_action run-job
         ;;
       --scheduler)
         i=$((i + 1))
-        [[ -n ${args[i]-} ]] || usage_die "--scheduler needs a job name"
+        [[ -n ${args[i]-} ]] || std::cli::usage_die "--scheduler needs a job name"
         RUN_JOB=${args[i]}
         _mnn_set_action scheduler
         ;;
@@ -262,14 +279,14 @@ _mnn_parse_args()
         ;;
       --root)
         i=$((i + 1))
-        [[ -n ${args[i]-} ]] || usage_die "--root needs a directory"
+        [[ -n ${args[i]-} ]] || std::cli::usage_die "--root needs a directory"
         SCHED_ROOT=${args[i]}
         ;;
       --level)
         i=$((i + 1))
         case ${args[i]-} in
           user | system) SCHED_LEVEL=${args[i]} ;;
-          *) usage_die "--level must be user or system" ;;
+          *) std::cli::usage_die "--level must be user or system" ;;
         esac
         ;;
       -c | --gen-config) _mnn_set_action gen-config ;;
@@ -288,7 +305,7 @@ _mnn_parse_args()
         ;;
       -s | --skip)
         i=$((i + 1))
-        [[ -n ${args[i]-} ]] || usage_die "--skip needs a target name"
+        [[ -n ${args[i]-} ]] || std::cli::usage_die "--skip needs a target name"
         IFS=, read -r -a parts <<< "${args[i]}"
         CLI_SKIP+=("${parts[@]}")
         ;;
@@ -300,7 +317,7 @@ _mnn_parse_args()
         done
         break
         ;;
-      -*) usage_die "unknown option: $arg" ;;
+      -*) std::cli::usage_die "unknown option: $arg" ;;
       *) CLI_TARGETS+=("$arg") ;;
     esac
     i=$((i + 1))
@@ -313,35 +330,35 @@ _mnn_load_config()
   if [[ ! -e $MNN_CONFIG ]]; then
     return 0
   fi
-  if ! cfg_load "$MNN_CONFIG"; then
-    config_die "$CFG_ERROR"
+  if ! std::config::load "$MNN_CONFIG"; then
+    std::cli::config_die "$CFG_ERROR"
   fi
   local w
   for w in "${CFG_WARNINGS[@]}"; do
-    log_warn "$w"
+    std::log::warn "$w"
   done
-  if ((!CLI_LOG_SET)) && cfg_has_file_value core.log; then
-    cfg_get value core.log
+  if ((!CLI_LOG_SET)) && std::config::has_file_value core.log; then
+    std::config::get value core.log
     if [[ $value == true ]]; then MNN_LOG_ENABLED=1; else MNN_LOG_ENABLED=0; fi
   fi
-  if ((!CLI_VERBOSE_SET)) && cfg_has_file_value mnn.verbose; then
-    cfg_get value mnn.verbose
+  if ((!CLI_VERBOSE_SET)) && std::config::has_file_value mnn.verbose; then
+    std::config::get value mnn.verbose
     if [[ $value == true ]]; then MNN_VERBOSE=1; else MNN_VERBOSE=0; fi
   fi
-  if ((!CLI_QUIET_SET)) && cfg_has_file_value mnn.quiet; then
-    cfg_get value mnn.quiet
+  if ((!CLI_QUIET_SET)) && std::config::has_file_value mnn.quiet; then
+    std::config::get value mnn.quiet
     if [[ $value == true ]]; then MNN_QUIET=1; else MNN_QUIET=0; fi
   fi
-  if ((!CLI_PARALLEL_SET)) && cfg_has_file_value mnn.parallel; then
-    cfg_get value mnn.parallel
+  if ((!CLI_PARALLEL_SET)) && std::config::has_file_value mnn.parallel; then
+    std::config::get value mnn.parallel
     if [[ $value == true ]]; then MNN_PARALLEL=1; else MNN_PARALLEL=0; fi
   fi
-  cfg_get MNN_LOG_RETENTION core.log_retention
-  cfg_get MNN_ON_ERROR core.on_error
-  cfg_get MNN_ELEVATE mnn.elevate
-  cfg_get MNN_JOBS mnn.jobs
-  if [[ $COLOR_MODE == auto ]]; then
-    cfg_get COLOR_MODE core.color
+  std::config::get MNN_LOG_RETENTION core.log_retention
+  std::config::get MNN_ON_ERROR core.on_error
+  std::config::get MNN_ELEVATE mnn.elevate
+  std::config::get MNN_JOBS mnn.jobs
+  if [[ $STD_COLOR_MODE == auto ]]; then
+    std::config::get STD_COLOR_MODE core.color
   fi
 }
 
@@ -349,37 +366,37 @@ _mnn_load_custom()
 {
   local n i name detect
   local -a cmd=()
-  toml_len n mnn custom 2> /dev/null || n=0
+  std::toml::len n mnn custom 2> /dev/null || n=0
   for ((i = 0; i < n; i++)); do
-    cfg_get name "mnn.custom.$i.name" || die "custom target $i has no name"
+    std::config::get name "mnn.custom.$i.name" || std::cli::die "custom target $i has no name"
     if [[ ! $name =~ ^[a-z][a-z0-9_-]*$ ]]; then
-      die "custom target name must be lowercase letters, digits, '-' or '_': $name"
+      std::cli::die "custom target name must be lowercase letters, digits, '-' or '_': $name"
     fi
     if [[ -n ${MNN_SCOPE[$name]+x} ]]; then
-      die "custom target name collides with a built-in target: $name"
+      std::cli::die "custom target name collides with a built-in target: $name"
     fi
-    cfg_get detect "mnn.custom.$i.detect" || detect=
+    std::config::get detect "mnn.custom.$i.detect" || detect=
     detect=${detect:-$name}
-    cfg_list_get cmd "mnn.custom.$i.command" || cmd=()
+    std::config::list_get cmd "mnn.custom.$i.command" || cmd=()
     if ((${#cmd[@]} == 0)); then
-      die "custom target $name needs a command array"
+      std::cli::die "custom target $name needs a command array"
     fi
-    mnn_custom_register "$name" "$detect" "${cmd[@]}"
+    mnn::targets::custom_register "$name" "$detect" "${cmd[@]}"
   done
 }
 
 _mnn_target_enabled()
 {
   local v
-  cfg_get v "mnn.target.$1.enabled"
+  std::config::get v "mnn.target.$1.enabled"
   [[ $v == true ]]
 }
 
 _mnn_target_timeout()
 {
   local v
-  cfg_get v "mnn.target.$1.timeout"
-  if [[ -z $v ]] || ! cfg_duration_seconds "$v"; then
+  std::config::get v "mnn.target.$1.timeout"
+  if [[ -z $v ]] || ! std::config::duration_seconds "$v"; then
     _CFG_SECONDS=0
   fi
   _MNN_TIMEOUT=$_CFG_SECONDS
@@ -393,7 +410,7 @@ _mnn_select_targets()
   if ((${#CLI_TARGETS[@]})); then
     requested=("${CLI_TARGETS[@]}")
   elif [[ ${CFG_LISTLEN[mnn.targets]+x} || ${CFG_VAL[mnn.targets]+x} ]]; then
-    cfg_list_get requested mnn.targets
+    std::config::list_get requested mnn.targets
   else
     requested=(auto)
   fi
@@ -411,7 +428,7 @@ _mnn_select_targets()
         ;;
       *)
         if [[ -z ${MNN_SCOPE[$r]+x} ]]; then
-          usage_die "unknown target: $r (see --list-targets)"
+          std::cli::usage_die "unknown target: $r (see --list-targets)"
         fi
         _mnn_add_candidate "$r" 2
         ;;
@@ -427,7 +444,7 @@ _mnn_select_targets()
   done
   for skip_name in "${CLI_SKIP[@]}"; do
     if [[ -z ${MNN_SCOPE[$skip_name]+x} ]]; then
-      usage_die "unknown target to skip: $skip_name (see --list-targets)"
+      std::cli::usage_die "unknown target to skip: $skip_name (see --list-targets)"
     fi
   done
   for name in "${unique[@]}"; do
@@ -447,19 +464,19 @@ _mnn_select_targets()
 _mnn_add_candidate()
 {
   local name=$1 mode=$2
-  if ! mnn_os_matches "$name"; then
+  if ! mnn::targets::os_matches "$name"; then
     if [[ $mode == 2 ]]; then
-      log_warn "$name: not available on $MNN_HOST_OS, skipped"
+      std::log::warn "$name: not available on $MNN_HOST_OS, skipped"
     fi
     return 0
   fi
   if ! _mnn_target_enabled "$name"; then
-    [[ $mode == 2 ]] && log_warn "$name: disabled in config, skipped"
+    [[ $mode == 2 ]] && std::log::warn "$name: disabled in config, skipped"
     return 0
   fi
-  if ! mnn_available "$name"; then
+  if ! mnn::targets::available "$name"; then
     if [[ $mode == 2 ]]; then
-      log_warn "$name: not installed, skipped"
+      std::log::warn "$name: not installed, skipped"
     fi
     return 0
   fi
@@ -502,8 +519,8 @@ _mnn_plan_step()
     _P_ERROR="step has no command"
     return 1
   }
-  if ! mnn_resolve "$name" "$_P_CMD" "$scope"; then
-    if ((DRY_RUN)) && [[ $scope == sudo ]]; then
+  if ! mnn::targets::resolve "$name" "$_P_CMD" "$scope"; then
+    if ((STD_DRY_RUN)) && [[ $scope == sudo ]]; then
       _MNN_RESOLVED=$_P_CMD
     else
       _P_ERROR="command not found or not trusted: $_P_CMD"
@@ -527,17 +544,17 @@ _mnn_plan_step()
 
 _mnn_target_steps()
 {
-  local name=$1 fn=mnn_steps_${1}
+  local name=$1 fn=mnn::targets::steps_${1}
   MNN_STEPS=()
   MNN_STEP_SCOPE=()
   MNN_SKIP_REASON=()
-  if ! mnn_available "$name"; then
+  if ! mnn::targets::available "$name"; then
     return 1
   fi
   if [[ -n ${MNN_CUSTOM[$name]-} ]]; then
     local -a cargs=()
     IFS=$MNN_SEP read -r -a cargs <<< "${MNN_CUSTOM[$name]}"
-    mnn_step "Running custom command $name" "${cargs[@]}"
+    mnn::targets::step "Running custom command $name" "${cargs[@]}"
     return 0
   fi
   "$fn"
@@ -546,7 +563,7 @@ _mnn_target_steps()
 _mnn_find_elevator()
 {
   _MNN_ELEVATOR=
-  if mnn_find_elevator mnn; then
+  if mnn::targets::find_elevator mnn; then
     _MNN_ELEVATOR=$_MNN_RESOLVED
     return 0
   fi
@@ -558,7 +575,7 @@ _mnn_find_env()
   local dir
   _MNN_ENV=
   for dir in /usr/bin /bin /usr/local/bin; do
-    if [[ -x $dir/env ]] && _mnn_owner_ok "$dir/env" sudo; then
+    if [[ -x $dir/env ]] && _mnn_targets_owner_ok "$dir/env" sudo; then
       _MNN_ENV=$dir/env
       return 0
     fi
@@ -579,22 +596,22 @@ _mnn_prepare_sudo()
 _mnn_skip_for_elevation()
 {
   local name=$1
-  if ((DRY_RUN)); then
+  if ((STD_DRY_RUN)); then
     return 1
   fi
   if [[ $MNN_ELEVATE == never ]]; then
     SKIPPED_TARGETS+=("$name")
-    log_warn "$name: skipped, elevation is disabled (mnn.elevate = never)"
+    std::log::warn "$name: skipped, elevation is disabled (mnn.elevate = never)"
     return 0
   fi
   if [[ -z $_MNN_ELEVATOR ]]; then
     SKIPPED_TARGETS+=("$name")
-    log_warn "$name: skipped, no trusted sudo or doas found"
+    std::log::warn "$name: skipped, no trusted sudo or doas found"
     return 0
   fi
   if [[ ! -t 8 ]]; then
     SKIPPED_TARGETS+=("$name")
-    log_warn "$name: skipped, needs elevation but no terminal is attached"
+    std::log::warn "$name: skipped, needs elevation but no terminal is attached"
     return 0
   fi
   return 1
@@ -605,8 +622,8 @@ _mnn_simulate()
   local -a argv=()
   [[ -n ${MNN_SIM[$name]-} ]] || return 0
   IFS=$MNN_SEP read -r -a argv <<< "${MNN_SIM[$name]}"
-  if ! mnn_resolve "$name" "${argv[0]}"; then
-    log_info "$name: simulation skipped, ${argv[0]} is not trusted"
+  if ! mnn::targets::resolve "$name" "${argv[0]}"; then
+    std::log::info "$name: simulation skipped, ${argv[0]} is not trusted"
     return 0
   fi
   argv[0]=$_MNN_RESOLVED
@@ -615,7 +632,7 @@ _mnn_simulate()
     [[ -n $line ]] || continue
     count=$((count + 1))
   done <<< "$output"
-  log_info "$name: simulation reports $count line(s) of output (read only)"
+  std::log::info "$name: simulation reports $count line(s) of output (read only)"
   local shown
   shown=$(printf '%s\n' "$output" | head -n 15 || true)
   printf '%s\n' "$shown" | sed 's/^/    /'
@@ -635,12 +652,12 @@ timeout_cmd()
 _mnn_snapshot()
 {
   local name=$1 dir snap timeout_bin=()
-  mnn_snapshot_argv "$name"
+  mnn::targets::snapshot_argv "$name"
   ((${#_SNAP_ARGV[@]} > 0)) || return 0
   command -v "${_SNAP_ARGV[0]}" > /dev/null 2>&1 || return 0
   dir=$_MNN_SNAP_DIR
   (umask 077 && mkdir -p -- "$dir") 2> /dev/null || {
-    log_warn "$name: cannot create snapshot directory, continuing without it"
+    std::log::warn "$name: cannot create snapshot directory, continuing without it"
     return 0
   }
   snap=$dir/$name.txt
@@ -649,7 +666,7 @@ _mnn_snapshot()
   fi
   if ! "${timeout_bin[@]}" "${_SNAP_ARGV[@]}" > "$snap.tmp" 2> /dev/null 9>&-; then
     rm -f -- "$snap.tmp"
-    log_warn "$name: could not record installed versions, continuing"
+    std::log::warn "$name: could not record installed versions, continuing"
     return 0
   fi
   mv -f -- "$snap.tmp" "$snap"
@@ -671,17 +688,17 @@ _mnn_cmd_rollback()
   local -a runs=("$MNN_STATE_DIR"/snapshots/*/)
   if [[ -z $run ]]; then
     if ((${#runs[@]} == 0)); then
-      log_info "no snapshots recorded yet"
+      std::log::info "no snapshots recorded yet"
       return 0
     fi
     dir=${runs[${#runs[@]} - 1]}
   else
-    [[ $run =~ ^[0-9]{8}-[0-9]{6}-[0-9]+$ ]] || usage_die "not a snapshot run: $run"
+    [[ $run =~ ^[0-9]{8}-[0-9]{6}-[0-9]+$ ]] || std::cli::usage_die "not a snapshot run: $run"
     dir=$MNN_STATE_DIR/snapshots/$run/
-    [[ -d $dir ]] || usage_die "no snapshot run named $run"
+    [[ -d $dir ]] || std::cli::usage_die "no snapshot run named $run"
   fi
   printf 'snapshot %s (nothing is changed; these are commands to run yourself)\n' "$(basename -- "$dir")"
-  mnn_rollback_report "$dir"
+  mnn::targets::rollback_report "$dir"
 }
 
 _mnn_now_us()
@@ -734,8 +751,8 @@ _mnn_run_target_body()
   _MNN_NO_UPDATES=0
   _MNN_STEP_RAN=0
   if [[ -n ${_MNN_MSG_DIR-} ]]; then
-    TOOL_MSG_FILE=$_MNN_MSG_DIR/$name
-    : > "$TOOL_MSG_FILE"
+    STD_MSG_FILE=$_MNN_MSG_DIR/$name
+    : > "$STD_MSG_FILE"
   fi
   local -a timeout_prefix=()
   if [[ ${MNN_SCOPE[$name]-} == sudo ]] && _mnn_skip_for_elevation "$name"; then
@@ -743,17 +760,17 @@ _mnn_run_target_body()
   fi
   if ! _mnn_target_steps "$name"; then
     SKIPPED_TARGETS+=("$name")
-    log_warn "$name: nothing to do"
+    std::log::warn "$name: nothing to do"
     return 0
   fi
   for line in "${MNN_SKIP_REASON[@]}"; do
-    log_warn "$name: $line"
+    std::log::warn "$name: $line"
   done
   if ((${#MNN_STEPS[@]} == 0)); then
     SKIPPED_TARGETS+=("$name")
     return 0
   fi
-  if ((DRY_RUN)); then
+  if ((STD_DRY_RUN)); then
     _mnn_simulate "$name"
   else
     _mnn_snapshot "$name"
@@ -767,69 +784,69 @@ _mnn_run_target_body()
     step_scope=${MNN_STEP_SCOPE[step_index]-}
     [[ -n $step_scope ]] || step_scope=${MNN_SCOPE[$name]-user}
     if [[ $step_scope != user && $step_scope != sudo ]]; then
-      log_error "$name: invalid scope for step $((step_index + 1)): $step_scope"
+      std::log::error "$name: invalid scope for step $((step_index + 1)): $step_scope"
       return 1
     fi
     if ((MNN_STOP)); then
-      log_warn "$name: stop requested, remaining steps not started"
+      std::log::warn "$name: stop requested, remaining steps not started"
       return 130
     fi
     if [[ -n ${failed_scopes[$step_scope]+x} ]]; then
-      log_warn "$name: skipping step $((step_index + 1)) after an earlier failure in the $step_scope scope"
+      std::log::warn "$name: skipping step $((step_index + 1)) after an earlier failure in the $step_scope scope"
       continue
     fi
     if [[ -n ${skipped_scopes[$step_scope]+x} ]]; then
-      log_info "$name: skipping step $((step_index + 1)) (no updates available)"
+      std::log::info "$name: skipping step $((step_index + 1)) (no updates available)"
       continue
     fi
-    if [[ $step_scope == sudo ]] && ((DRY_RUN == 0)); then
+    if [[ $step_scope == sudo ]] && ((STD_DRY_RUN == 0)); then
       if [[ $MNN_ELEVATE == never || -z $_MNN_ELEVATOR || ! -t 0 ]] ||
         ((_MNN_BACKGROUND)) && [[ ${_MNN_SUDO_READY:-0} != 1 ]]; then
-        log_warn "$name: skipping system-scoped step $((step_index + 1)), elevation is unavailable"
+        std::log::warn "$name: skipping system-scoped step $((step_index + 1)), elevation is unavailable"
         continue
       fi
     fi
     if ! _mnn_plan_step "$name" "$entry" "$step_scope"; then
-      log_error "$name: $_P_ERROR"
+      std::log::error "$name: $_P_ERROR"
       step_failure=1
       failed_scopes[$step_scope]=1
       continue
     fi
-    if ((DRY_RUN)); then
-      log_dry "$name: $_P_DESC: ${_P_ARGV[*]}"
+    if ((STD_DRY_RUN)); then
+      std::log::dry "$name: $_P_DESC: ${_P_ARGV[*]}"
       continue
     fi
     if [[ -z ${checked_scopes[$step_scope]+checked} ]]; then
       checked_scopes[$step_scope]=1
-      if declare -F mnn_updates_available > /dev/null; then
+      if declare -F mnn::targets::updates_available > /dev/null; then
         check_rc=0
         if [[ $step_scope == sudo ]]; then
-          mnn_updates_available "$name" "$step_scope" "$_MNN_ELEVATOR" "$_MNN_TIMEOUT" || check_rc=$?
+          mnn::targets::updates_available "$name" "$step_scope" "$_MNN_ELEVATOR" "$_MNN_TIMEOUT" || check_rc=$?
         else
-          mnn_updates_available "$name" "$step_scope" "" "$_MNN_TIMEOUT" || check_rc=$?
+          mnn::targets::updates_available "$name" "$step_scope" "" "$_MNN_TIMEOUT" || check_rc=$?
         fi
         if ((check_rc == 1)); then
-          log_info "$name: skipping $_P_DESC (no updates available)"
+          std::log::info "$name: skipping $_P_DESC (no updates available)"
           _MNN_NO_UPDATES=1
           skipped_scopes[$step_scope]=1
           continue
         elif ((check_rc != 0)); then
-          log_warn "$name: update precheck returned $check_rc; continuing with the update"
+          std::log::warn "$name: update precheck returned $check_rc; continuing with the update"
         fi
       else
-        log_warn "$name: update precheck unavailable; continuing with the update"
+        std::log::warn "$name: update precheck unavailable; continuing with the update"
       fi
     fi
-    ((MNN_PROGRESS)) || log_info "$name: $_P_DESC"
+    ((MNN_PROGRESS)) || std::log::info "$name: $_P_DESC"
     rc=0
     if ((MNN_VERBOSE)); then
       "${timeout_prefix[@]}" "${_P_ARGV[@]}" 9>&- || rc=$?
     else
-      out=${TOOL_LOGFILE:-/dev/null}
+      out=${STD_LOGFILE:-/dev/null}
       "${timeout_prefix[@]}" "${_P_ARGV[@]}" >> "$out" 2>&1 9>&- || rc=$?
     fi
     if ((rc != 0)); then
-      log_error "$name: failed (exit $rc): $_P_DESC"
+      std::log::error "$name: failed (exit $rc): $_P_DESC"
       step_failure=1
       failed_scopes[$step_scope]=1
       continue
@@ -841,7 +858,7 @@ _mnn_run_target_body()
 
 _mnn_index_label()
 {
-  _MNN_LABEL="${C_DIM}[${C_RESET}$1${C_DIM}/${C_RESET}$2${C_DIM}]${C_RESET}"
+  _MNN_LABEL="${STD_C_DIM}[${STD_C_RESET}$1${STD_C_DIM}/${STD_C_RESET}$2${STD_C_DIM}]${STD_C_RESET}"
 }
 
 _mnn_rows_print()
@@ -883,7 +900,7 @@ _mnn_spin_loop()
       if [[ $state == run && -s $_MNN_STATUS_DIR/$body.row ]]; then
         IFS= read -r body < "$_MNN_STATUS_DIR/$body.row"
       elif [[ $state == run ]]; then
-        body="${_MNN_SPIN_COLOR}$frame${C_RESET} Updating $body..."
+        body="${_MNN_SPIN_COLOR}$frame${STD_C_RESET} Updating $body..."
       fi
       printf '\r\033[2K%s %s\n' "$_MNN_LABEL" "$body" >&2
     done < "$file"
@@ -914,11 +931,11 @@ _mnn_progress_begin()
       ;;
   esac
   _MNN_SPIN_COLOR=''
-  if [[ -n $C_BLUE ]]; then
+  if [[ -n $STD_C_BLUE ]]; then
     _MNN_SPIN_COLOR=$'\e[1;94m'
   fi
-  TOOL_PRETTY=1
-  TOOL_SYM_ERR=$_MNN_SYM_ERR
+  STD_PRETTY=1
+  STD_SYM_ERR=$_MNN_SYM_ERR
   _MNN_PROGRESS_FILE=$MNN_STATE_DIR/progress.$$
   _MNN_MSG_DIR=$MNN_STATE_DIR/progress.$$.msg
   mkdir -p -- "$_MNN_MSG_DIR"
@@ -930,16 +947,16 @@ _mnn_progress_begin()
     if ((${MNN_PARALLEL:-0})); then
       _MNN_ROW_STATE[$name]=run
       _MNN_ROW_TEXT[$name]=$name
-      printf '%s %s%s%s Updating %s...\n' "$_MNN_LABEL" "$_MNN_SPIN_COLOR" "${_MNN_FRAMES[0]}" "$C_RESET" "$name" >&2
+      printf '%s %s%s%s Updating %s...\n' "$_MNN_LABEL" "$_MNN_SPIN_COLOR" "${_MNN_FRAMES[0]}" "$STD_C_RESET" "$name" >&2
     else
       _MNN_ROW_STATE[$name]=wait
-      _MNN_ROW_TEXT[$name]="${C_DIM}· $name${C_RESET}"
+      _MNN_ROW_TEXT[$name]="${STD_C_DIM}· $name${STD_C_RESET}"
       printf '%s %s\n' "$_MNN_LABEL" "${_MNN_ROW_TEXT[$name]}" >&2
     fi
   done
   printf '\033[%sA\0337\033[%sB' "$_MNN_TOTAL" "$_MNN_TOTAL" >&2
   _mnn_rows_flush
-  TOOL_SPIN_OPEN=1
+  STD_SPIN_OPEN=1
   _mnn_spin_loop $$ "$_MNN_PROGRESS_FILE" 9>&- &
   _MNN_SPIN_PID=$!
   disown "$_MNN_SPIN_PID"
@@ -964,7 +981,7 @@ _mnn_progress_end()
     kill "$_MNN_SPIN_PID" 2> /dev/null || true
     unset _MNN_SPIN_PID
   fi
-  TOOL_SPIN_OPEN=0
+  STD_SPIN_OPEN=0
   _mnn_rows_print
   rm -f -- "$_MNN_PROGRESS_FILE"
   rm -rf -- "$_MNN_MSG_DIR" "$_MNN_STATUS_DIR"
@@ -972,7 +989,7 @@ _mnn_progress_end()
 
 _mnn_done_text()
 {
-  local name=$1 rc=$2 lvl msg elapsed="" joined="" mf="" color=$C_GREEN ncolor=$C_BLUE
+  local name=$1 rc=$2 lvl msg elapsed="" joined="" mf="" color=$STD_C_GREEN ncolor=$STD_C_BLUE
   if [[ -n ${_MNN_MSG_DIR-} ]]; then
     mf=$_MNN_MSG_DIR/$name
   fi
@@ -993,22 +1010,22 @@ _mnn_done_text()
     done < "$mf"
   fi
   if ((rc == 130)); then
-    text="$C_RED$_MNN_SYM_ERR$C_RESET $C_RED$name$C_RESET: Stopped"
+    text="$STD_C_RED$_MNN_SYM_ERR$STD_C_RESET $STD_C_RED$name$STD_C_RESET: Stopped"
   elif ((rc != 0)); then
-    color=$C_RED
-    ncolor=$C_RED
-    text="$color$_MNN_SYM_ERR$C_RESET $ncolor$name$C_RESET:${joined:+ $joined}"
+    color=$STD_C_RED
+    ncolor=$STD_C_RED
+    text="$color$_MNN_SYM_ERR$STD_C_RESET $ncolor$name$STD_C_RESET:${joined:+ $joined}"
   elif ((rc == 0 && _MNN_NO_UPDATES && !_MNN_STEP_RAN)); then
-    text="$color$_MNN_SYM_OK$C_RESET $ncolor$name$C_RESET: Up to date"
+    text="$color$_MNN_SYM_OK$STD_C_RESET $ncolor$name$STD_C_RESET: Up to date"
   elif [[ " ${SKIPPED_TARGETS[*]-} " == *" $name "* ]]; then
-    text="$C_YELLOW$_MNN_SYM_SKIP$C_RESET $C_YELLOW$name$C_RESET: Skipped"
+    text="$STD_C_YELLOW$_MNN_SYM_SKIP$STD_C_RESET $STD_C_YELLOW$name$STD_C_RESET: Skipped"
   elif ((rc == 0)) && [[ -n $elapsed ]]; then
     _mnn_format_elapsed "$elapsed"
-    text="$color$_MNN_SYM_OK$C_RESET $ncolor$name$C_RESET: Updated ($ncolor$_MNN_ELAPSED$C_RESET)"
+    text="$color$_MNN_SYM_OK$STD_C_RESET $ncolor$name$STD_C_RESET: Updated ($ncolor$_MNN_ELAPSED$STD_C_RESET)"
   elif ((rc == 0)); then
-    text="$color$_MNN_SYM_OK$C_RESET $ncolor$name$C_RESET: Updated"
+    text="$color$_MNN_SYM_OK$STD_C_RESET $ncolor$name$STD_C_RESET: Updated"
   else
-    text="$C_RED$_MNN_SYM_ERR$C_RESET $C_RED$name$C_RESET: Failed"
+    text="$STD_C_RED$_MNN_SYM_ERR$STD_C_RESET $STD_C_RED$name$STD_C_RESET: Failed"
   fi
   _MNN_DONE_TEXT=$text
 }
@@ -1058,7 +1075,7 @@ _mnn_record()
   if [[ -n ${_MNN_MSG_DIR-} ]]; then
     rm -f -- "$_MNN_MSG_DIR/$name"
   fi
-  TOOL_MSG_FILE=
+  STD_MSG_FILE=
 }
 
 _mnn_run_serial()
@@ -1157,12 +1174,12 @@ _mnn_run_parallel()
 _mnn_open_logs()
 {
   ((MNN_LOG_ENABLED)) || return 0
-  tool_ensure_private_dir "$XDG_STATE_HOME"
-  tool_ensure_private_dir "$MNN_STATE_DIR"
-  TOOL_LOGFILE=$MNN_STATE_DIR/mnn-$(date +%Y%m%d).log
-  (umask 077 && : >> "$TOOL_LOGFILE")
+  std::fs::ensure_private_dir "$XDG_STATE_HOME"
+  std::fs::ensure_private_dir "$MNN_STATE_DIR"
+  STD_LOGFILE=$MNN_STATE_DIR/mnn-$(date +%Y%m%d).log
+  (umask 077 && : >> "$STD_LOGFILE")
   find "$MNN_STATE_DIR" -maxdepth 1 -name 'mnn-*.log' -mtime +"$MNN_LOG_RETENTION" -delete 2> /dev/null || true
-  export TOOL_LOGFILE
+  export STD_LOGFILE
 }
 
 _mnn_summary()
@@ -1183,16 +1200,16 @@ _mnn_summary()
   if ((n_skip)); then
     _MNN_SUMMARY_TEXT+=", $n_skip skipped$skipped"
   fi
-  log_msg INFO "$C_BLUE" 2 "Summary: $_MNN_SUMMARY_TEXT"
+  std::log::msg INFO "$STD_C_BLUE" 2 "Summary: $_MNN_SUMMARY_TEXT"
 }
 
 _mnn_list_targets()
 {
   local name state
   for name in "${MNN_ORDER[@]}"; do
-    if ! mnn_os_matches "$name"; then
+    if ! mnn::targets::os_matches "$name"; then
       state="not for $MNN_HOST_OS"
-    elif mnn_available "$name"; then
+    elif mnn::targets::available "$name"; then
       state="available ($_MNN_CMD, ${MNN_SCOPE[$name]})"
     else
       state="not installed"
@@ -1205,20 +1222,20 @@ _mnn_gen_config()
 {
   local dir=${MNN_CONFIG%/*}
   if [[ -L $MNN_CONFIG ]]; then
-    die "refusing to overwrite symlink: $MNN_CONFIG"
+    std::cli::die "refusing to overwrite symlink: $MNN_CONFIG"
   fi
   if [[ -e $MNN_CONFIG ]]; then
-    die "config already exists, not overwriting: $MNN_CONFIG"
+    std::cli::die "config already exists, not overwriting: $MNN_CONFIG"
   fi
-  if ((DRY_RUN)); then
-    log_dry "write default config to $MNN_CONFIG"
+  if ((STD_DRY_RUN)); then
+    std::log::dry "write default config to $MNN_CONFIG"
     return 0
   fi
-  tool_ensure_private_dir "$XDG_CONFIG_HOME"
-  tool_ensure_private_dir "$dir"
+  std::fs::ensure_private_dir "$XDG_CONFIG_HOME"
+  std::fs::ensure_private_dir "$dir"
   local tmp
-  tool_mktemp "$dir"
-  tmp=$_TOOL_TMP_OUT
+  std::fs::mktemp "$dir"
+  tmp=$_STD_TMP_OUT
   cat > "$tmp" << 'CONFIG'
 schema = 1
 
@@ -1240,48 +1257,48 @@ args = ["--locked"]
 timeout = "2h"
 CONFIG
   chmod 600 -- "$tmp"
-  ln -- "$tmp" "$MNN_CONFIG" || die "config already exists or cannot be written: $MNN_CONFIG"
-  log_ok "wrote $MNN_CONFIG"
+  ln -- "$tmp" "$MNN_CONFIG" || std::cli::die "config already exists or cannot be written: $MNN_CONFIG"
+  std::log::ok "wrote $MNN_CONFIG"
 }
 
 _mnn_install_self()
 {
-  tool_self_install "$SCRIPT_PATH" "$MNN_BIN_DIR/mnn" "$MNN_LIB" "$MNN_LIB_INSTALL" tool toml config mnn-targets schedule schedule-backends notify sync mnn-jobs
+  std::self::install "$SCRIPT_PATH" "$MNN_BIN_DIR/mnn" "$MNN_LIB" "$MNN_LIB_INSTALL" tool toml config mnn-targets schedule schedule-backends notify sync mnn-jobs
 }
 
 _mnn_uninstall_self()
 {
-  tool_self_uninstall "$MNN_BIN_DIR/mnn" "$MNN_LIB_INSTALL"
+  std::self::uninstall "$MNN_BIN_DIR/mnn" "$MNN_LIB_INSTALL"
 }
 
 _mnn_purge()
 {
   _mnn_uninstall_self
-  if ((DRY_RUN)); then
-    log_dry "remove $MNN_CONFIG and $MNN_STATE_DIR"
+  if ((STD_DRY_RUN)); then
+    std::log::dry "remove $MNN_CONFIG and $MNN_STATE_DIR"
     return 0
   fi
   rm -f -- "$MNN_CONFIG"
   rm -rf -- "$MNN_STATE_DIR"
-  log_ok "purged mnn configuration and logs"
+  std::log::ok "purged mnn configuration and logs"
 }
 
 _mnn_on_signal()
 {
   if ((MNN_STOP)); then
-    log_error "second signal: exiting now"
-    tool_cleanup
+    std::log::error "second signal: exiting now"
+    std::proc::cleanup
     exit 130
   fi
   MNN_STOP=1
-  log_warn "stop requested: the current step finishes, then mnn stops (signal again to exit now)"
+  std::log::warn "stop requested: the current step finishes, then mnn stops (signal again to exit now)"
 }
 
 main()
 {
   _mnn_parse_args "$@"
-  mnn_detect_host
-  mnn_register_all
+  mnn::targets::detect_host
+  mnn::targets::register_all
   case $ACTION in
     gen-config)
       _mnn_gen_config
@@ -1302,9 +1319,9 @@ main()
   esac
   _mnn_load_config
   _mnn_load_custom
-  tool_warn_legacy "$MNN_STATE_DIR" "$XDG_CONFIG_HOME/mnn"
-  TOOL_QUIET=$MNN_QUIET
-  tool_color_init
+  std::xdg::warn_legacy "$MNN_STATE_DIR" "$XDG_CONFIG_HOME/mnn"
+  STD_QUIET=$MNN_QUIET
+  std::term::init_color
   if [[ $ACTION == list ]]; then
     _mnn_list_targets
     return 0
@@ -1315,36 +1332,36 @@ main()
   if [[ ! -x $MNN_EXEC ]]; then
     MNN_EXEC=$SCRIPT_PATH
   fi
-  mj_load_jobs
+  mnn::jobs::load_jobs
   case $ACTION in
     run-job | scheduler | scheduler-all)
       if [[ $ACTION != scheduler-all ]]; then
-        [[ -n ${JOB_INDEX[$RUN_JOB]-} ]] || die "no job named $RUN_JOB in $MNN_CONFIG"
+        [[ -n ${JOB_INDEX[$RUN_JOB]-} ]] || std::cli::die "no job named $RUN_JOB in $MNN_CONFIG"
       fi
-      if ((DRY_RUN == 0)); then
-        tool_ensure_private_dir "$XDG_STATE_HOME"
-        tool_ensure_private_dir "$MNN_STATE_DIR"
+      if ((STD_DRY_RUN == 0)); then
+        std::fs::ensure_private_dir "$XDG_STATE_HOME"
+        std::fs::ensure_private_dir "$MNN_STATE_DIR"
         if [[ $ACTION == run-job ]]; then
-          tool_lock "$MNN_STATE_DIR/mnn.lock"
+          std::lock::acquire "$MNN_STATE_DIR/mnn.lock"
         fi
         _mnn_open_logs
-        trap tool_cleanup EXIT
+        trap std::proc::cleanup EXIT
       fi
       if [[ $ACTION == scheduler || $ACTION == scheduler-all ]]; then
         trap '_mnn_on_signal' INT TERM HUP
         if [[ $ACTION == scheduler-all ]]; then
-          mj_scheduler_all
+          mnn::jobs::scheduler_all
         else
-          mj_scheduler_loop "$RUN_JOB"
+          mnn::jobs::scheduler_loop "$RUN_JOB"
         fi
         return $?
       fi
-      mj_run_job "$RUN_JOB"
+      mnn::jobs::run_job "$RUN_JOB"
       return $?
       ;;
   esac
   if [[ ${CLI_TARGETS[0]-} == schedule ]]; then
-    mj_cmd_schedule "${CLI_TARGETS[1]-render}" "$SCHED_BACKEND"
+    mnn::jobs::cmd_schedule "${CLI_TARGETS[1]-render}" "$SCHED_BACKEND"
     return 0
   fi
   if [[ ${CLI_TARGETS[0]-} == rollback ]]; then
@@ -1352,29 +1369,29 @@ main()
     return 0
   fi
   if [[ ${CLI_TARGETS[0]-} == notify && ${CLI_TARGETS[1]-} == test ]]; then
-    NOTIFY_DRY_RUN=$DRY_RUN notify_send low mnn-test "mnn: notification test" "If you can read this, notifications work."
+    NOTIFY_DRY_RUN=$STD_DRY_RUN std::notify::send low mnn-test "mnn: notification test" "If you can read this, notifications work."
     return 0
   fi
   _mnn_select_targets
   if ((${#SELECTED[@]} == 0)); then
-    log_info "no targets to run"
+    std::log::info "no targets to run"
     return 0
   fi
-  if ((DRY_RUN == 0)); then
-    tool_ensure_private_dir "$XDG_STATE_HOME"
-    tool_ensure_private_dir "$MNN_STATE_DIR"
-    tool_lock "$MNN_STATE_DIR/mnn.lock"
+  if ((STD_DRY_RUN == 0)); then
+    std::fs::ensure_private_dir "$XDG_STATE_HOME"
+    std::fs::ensure_private_dir "$MNN_STATE_DIR"
+    std::lock::acquire "$MNN_STATE_DIR/mnn.lock"
     _mnn_open_logs
   fi
   trap '_mnn_on_signal' INT TERM HUP
-  trap tool_cleanup EXIT
+  trap std::proc::cleanup EXIT
   MNN_PROGRESS=0
-  if ((!MNN_QUIET && !MNN_VERBOSE && !DRY_RUN)) && [[ -t 2 ]]; then
+  if ((!MNN_QUIET && !MNN_VERBOSE && !STD_DRY_RUN)) && [[ -t 2 ]]; then
     MNN_PROGRESS=1
   fi
-  ((MNN_PROGRESS)) || log_info "targets: ${SELECTED[*]}"
-  if ((DRY_RUN)); then
-    log_info "dry run: nothing will be changed"
+  ((MNN_PROGRESS)) || std::log::info "targets: ${SELECTED[*]}"
+  if ((STD_DRY_RUN)); then
+    std::log::info "dry run: nothing will be changed"
   fi
   local needs_sudo=0 name step_index step_scope
   _MNN_SUDO_READY=0
@@ -1394,18 +1411,18 @@ main()
       done
     fi
   done
-  if ((needs_sudo && DRY_RUN == 0)) && [[ $MNN_ELEVATE != never && -t 0 && -n $_MNN_ELEVATOR ]]; then
+  if ((needs_sudo && STD_DRY_RUN == 0)) && [[ $MNN_ELEVATE != never && -t 0 && -n $_MNN_ELEVATOR ]]; then
     if _mnn_prepare_sudo; then
       _MNN_SUDO_READY=1
       _mnn_keep_sudo_alive
     else
-      log_warn "could not refresh sudo credentials; prompts may appear"
+      std::log::warn "could not refresh sudo credentials; prompts may appear"
     fi
   fi
   if ((MNN_PROGRESS)); then
     _mnn_progress_begin "${SELECTED[@]}"
   fi
-  if ((MNN_PARALLEL && DRY_RUN == 0)); then
+  if ((MNN_PARALLEL && STD_DRY_RUN == 0)); then
     _mnn_run_parallel
   else
     _mnn_run_serial
