@@ -5,51 +5,27 @@
 #
 # SPDX-License-Identifier: MIT OR Apache-2.0
 
-if [ -z "${BASH_VERSION:-}" ]; then
-  printf '%s: bash 4.4 or newer is required; run it with bash, not sh or zsh\n' "mnn" >&2
-  exit 1
-fi
-case ":$SHELLOPTS:" in
-  *:posix:*)
-    printf '%s: bash 4.4 or newer is required; run it with bash, not sh (bash in POSIX mode)\n' "mnn" >&2
-    exit 1
-    ;;
-esac
-if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4))); then
-  for _eu_alt in /opt/homebrew/bin/bash /opt/local/bin/bash /usr/local/bin/bash; do
-    if [ -x "$_eu_alt" ] && "$_eu_alt" -c '((BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4)))' 2> /dev/null; then
-      exec "$_eu_alt" "$0" "$@"
-    fi
-  done
-  printf '%s: bash 4.4 or newer is required (found %s)\n' "mnn" "$BASH_VERSION" >&2
-  exit 1
-fi
-set -Eeuo pipefail
-
+# The library is found before anything else, in POSIX sh so that the bash check
+# in std/boot.sh still gets to report a wrong shell.
 STD_TOOL=mnn
-_eu_lib()
-{
-  local self=${BASH_SOURCE[0]} dir cand
-  while [[ -L $self ]]; do
-    dir=$(cd -P -- "$(dirname -- "$self")" && pwd)
-    self=$(readlink -- "$self")
-    [[ $self == /* ]] || self=$dir/$self
-  done
-  dir=$(cd -P -- "$(dirname -- "$self")" && pwd)
-  for cand in "$dir/../lib" "$dir/../share/easyutils/current/lib" "$dir/../share/easyutils/lib"; do
-    if [[ -f $cand/std/core.sh ]]; then
-      (cd -P -- "$cand" && pwd)
-      return 0
-    fi
-  done
-  return 1
-}
-EASYUTILS_LIB=$(_eu_lib) || {
+_eu=$0
+while [ -L "$_eu" ]; do
+  _eu_link=$(readlink -- "$_eu")
+  case $_eu_link in
+    /*) _eu=$_eu_link ;;
+    *) _eu=$(dirname -- "$_eu")/$_eu_link ;;
+  esac
+done
+_eu=$(cd -P -- "$(dirname -- "$_eu")" && pwd)
+for _eu_lib in "$_eu/../lib" "$_eu/../share/easyutils/current/lib" "$_eu/../share/easyutils/lib" ""; do
+  [ -f "$_eu_lib/std/boot.sh" ] && break
+done
+if [ -z "$_eu_lib" ]; then
   printf '%s: easyutils library not found\n' "$STD_TOOL" >&2
   exit 1
-}
-# shellcheck source=../lib/std/core.sh
-source -- "$EASYUTILS_LIB/std/core.sh"
+fi
+# shellcheck source=../lib/std/boot.sh
+. "$_eu_lib/std/boot.sh"
 std::core::import term log cli fs proc lock xdg self version toml config notify mnn/targets mnn/schedule mnn/backends mnn/sync mnn/jobs
 SCRIPT_PATH=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/${BASH_SOURCE[0]##*/}
 exec 8<&0
@@ -67,6 +43,7 @@ _MNN_SNAP_DIR=$MNN_STATE_DIR/snapshots/$(printf '%(%Y%m%d-%H%M%S)T' -1)-$$
 _MNN_SNAP_KEEP=20
 
 ACTION=run
+STD_ACTION_DEFAULT=run
 MNN_STOP=0
 STD_DRY_RUN=0
 MNN_VERBOSE=0
@@ -201,14 +178,6 @@ Exit status: 0 success, 1 a target failed, 2 usage error, 78 config error,
 USAGE
 }
 
-_mnn_set_action()
-{
-  if [[ $ACTION != run ]]; then
-    std::cli::usage_die "only one action may be given"
-  fi
-  ACTION=$1
-}
-
 _mnn_parse_args()
 {
   local -a args=() parts=()
@@ -251,20 +220,20 @@ _mnn_parse_args()
         MNN_LOG_ENABLED=0
         CLI_LOG_SET=1
         ;;
-      --list-targets) _mnn_set_action list ;;
+      --list-targets) std::cli::set_action list ;;
       --run-job)
         i=$((i + 1))
         [[ -n ${args[i]-} ]] || std::cli::usage_die "--run-job needs a job name"
         RUN_JOB=${args[i]}
-        _mnn_set_action run-job
+        std::cli::set_action run-job
         ;;
       --scheduler)
         i=$((i + 1))
         [[ -n ${args[i]-} ]] || std::cli::usage_die "--scheduler needs a job name"
         RUN_JOB=${args[i]}
-        _mnn_set_action scheduler
+        std::cli::set_action scheduler
         ;;
-      --scheduler-all) _mnn_set_action scheduler-all ;;
+      --scheduler-all) std::cli::set_action scheduler-all ;;
       --backend)
         i=$((i + 1))
         SCHED_BACKEND=${args[i]-}
@@ -281,10 +250,10 @@ _mnn_parse_args()
           *) std::cli::usage_die "--level must be user or system" ;;
         esac
         ;;
-      -c | --gen-config) _mnn_set_action gen-config ;;
-      --self-update) _mnn_set_action self-update ;;
-      --self-uninstall) _mnn_set_action self-uninstall ;;
-      --self-purge) _mnn_set_action self-purge ;;
+      -c | --gen-config) std::cli::set_action gen-config ;;
+      --self-update) std::cli::set_action self-update ;;
+      --self-uninstall) std::cli::set_action self-uninstall ;;
+      --self-purge) std::cli::set_action self-purge ;;
       --no-color) STD_COLOR_MODE=never ;;
       -V | --version)
         std::version::print
@@ -318,16 +287,7 @@ _mnn_parse_args()
 _mnn_load_config()
 {
   local value
-  if [[ ! -e $MNN_CONFIG ]]; then
-    return 0
-  fi
-  if ! std::config::load "$MNN_CONFIG"; then
-    std::cli::config_die "$CFG_ERROR"
-  fi
-  local w
-  for w in "${CFG_WARNINGS[@]}"; do
-    std::log::warn "$w"
-  done
+  std::config::load_file "$MNN_CONFIG" || return 0
   if ((!CLI_LOG_SET)) && std::config::has_file_value core.log; then
     std::config::get value core.log
     if [[ $value == true ]]; then MNN_LOG_ENABLED=1; else MNN_LOG_ENABLED=0; fi
@@ -1206,23 +1166,7 @@ _mnn_list_targets()
 
 _mnn_gen_config()
 {
-  local dir=${MNN_CONFIG%/*}
-  if [[ -L $MNN_CONFIG ]]; then
-    std::cli::die "refusing to overwrite symlink: $MNN_CONFIG"
-  fi
-  if [[ -e $MNN_CONFIG ]]; then
-    std::cli::die "config already exists, not overwriting: $MNN_CONFIG"
-  fi
-  if ((STD_DRY_RUN)); then
-    std::log::dry "write default config to $MNN_CONFIG"
-    return 0
-  fi
-  std::fs::ensure_private_dir "$XDG_CONFIG_HOME"
-  std::fs::ensure_private_dir "$dir"
-  local tmp
-  std::fs::mktemp "$dir"
-  tmp=$_STD_TMP_OUT
-  cat > "$tmp" << 'CONFIG'
+  std::config::write_default "$MNN_CONFIG" << 'CONFIG'
 schema = 1
 
 [core]
@@ -1242,9 +1186,6 @@ enabled = true
 args = ["--locked"]
 timeout = "2h"
 CONFIG
-  chmod 600 -- "$tmp"
-  ln -- "$tmp" "$MNN_CONFIG" || std::cli::die "config already exists or cannot be written: $MNN_CONFIG"
-  std::log::ok "wrote $MNN_CONFIG"
 }
 
 _mnn_on_signal()

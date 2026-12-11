@@ -9,7 +9,7 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/runtest.XXXXXX")
 trap 'rm -rf -- "$WORK"' EXIT
 export HOME=$WORK/home XDG_STATE_HOME=$WORK/state XDG_CONFIG_HOME=$WORK/cfg XDG_DATA_HOME=$WORK/data
 mkdir -p -- "$HOME" "$WORK/proj" "$WORK/bin"
-for tool in cut find xargs cksum mktemp sleep bash sh cat env sha256sum tr wc install mkdir chmod cp mv rm stat sed grep head sort date id uname dirname basename printf od tail; do
+for tool in cut find xargs cksum mktemp sleep bash sh cat env sha256sum tr wc install ln mkdir chmod cp mv rm stat sed grep head sort date id uname dirname basename printf od tail; do
   p=$(command -v "$tool" 2> /dev/null) && ln -sf -- "$p" "$WORK/bin/$tool"
 done
 export PATH=$WORK/bin
@@ -93,7 +93,7 @@ mkdir -p "$XDG_CONFIG_HOME/easyutils"
 printf 'keep\n' > "$XDG_CONFIG_HOME/easyutils/run.toml"
 before=$(find "$HOME" "$XDG_CONFIG_HOME" "$XDG_STATE_HOME" -type f -print | LC_ALL=C sort | xargs cat 2> /dev/null | cksum)
 bash "$RUN" -n --gen-config > "$WORK/o" 2>&1
-assert_eq 0 "$?" "dry run of --gen-config succeeds"
+assert_eq 1 "$?" "--gen-config refuses to replace an existing config, even in a dry run"
 bash "$RUN" --self-update > "$WORK/o" 2>&1
 assert_eq 1 "$?" "--self-update is refused in a checkout"
 assert_contains "running from a checkout" "$(cat "$WORK/o")" "the refusal explains why"

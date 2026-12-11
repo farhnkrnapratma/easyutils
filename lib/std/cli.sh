@@ -26,6 +26,14 @@ std::cli::config_die()
   exit 78
 }
 
+std::cli::set_action()
+{
+  if [[ -n ${ACTION-} && $ACTION != "${STD_ACTION_DEFAULT-}" && $ACTION != "$1" ]]; then
+    std::cli::usage_die "conflicting options: $ACTION and $1"
+  fi
+  ACTION=$1
+}
+
 std::cli::refuse_root()
 {
   if [[ $(id -u) == 0 ]]; then

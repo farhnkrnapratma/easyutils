@@ -6,7 +6,7 @@
 # shellcheck disable=SC2034
 [[ ${_STD_CONFIG_LOADED-} == 1 ]] && return 0
 _STD_CONFIG_LOADED=1
-std::core::import toml
+std::core::import toml cli fs log
 
 
 declare -gA CFG_TYPE=()
@@ -288,4 +288,31 @@ std::config::duration_seconds()
     return 0
   fi
   return 1
+}
+
+std::config::load_file()
+{
+  local path=$1 w reason
+  std::fs::exists "$path" || return 1
+  reason=$(std::fs::unsafe_reason "$path")
+  [[ -z $reason ]] || std::cli::config_die "configuration $reason: $path"
+  std::config::load "$path" || std::cli::config_die "invalid $path: $CFG_ERROR"
+  for w in "${CFG_WARNINGS[@]}"; do
+    std::log::warn "$w"
+  done
+}
+
+std::config::write_default()
+{
+  local path=$1
+  [[ ! -L $path ]] || std::cli::die "refusing to overwrite symlink: $path"
+  [[ ! -e $path ]] || std::cli::die "config already exists, not overwriting: $path"
+  if ((STD_DRY_RUN)); then
+    std::log::dry "write default config to $path"
+    return 0
+  fi
+  std::fs::ensure_private_dir "${path%/*/*}"
+  std::fs::ensure_private_dir "${path%/*}"
+  std::fs::create_new "$path" 600 || std::cli::die "config already exists or cannot be written: $path"
+  std::log::ok "wrote $path"
 }

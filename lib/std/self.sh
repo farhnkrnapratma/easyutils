@@ -10,7 +10,7 @@ std::core::import log cli
 
 std::self::root()
 {
-  printf '%s\n' "${EASYUTILS_LIB%/lib}"
+  printf '%s\n' "${STD_LIB%/lib}"
 }
 
 std::self::run()

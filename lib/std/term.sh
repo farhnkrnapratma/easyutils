@@ -22,6 +22,13 @@ std::term::safe()
   fi
 }
 
+std::term::show()
+{
+  local shown
+  std::term::safe shown "$1"
+  printf '%s' "$shown"
+}
+
 std::term::init_symbols()
 {
   case $STD_USER_LOCALE in
