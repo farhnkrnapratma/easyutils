@@ -1,0 +1,94 @@
+.TH EASYUTILS 1 "2026-12-12" "easyutils 1.0.0" "User Commands"
+.SH NAME
+easyutils \- run, mnn, rnm and audit, consistent Bash utilities
+.SH DESCRIPTION
+easyutils is a set of Bash 4.4+ tools that share one library and one set of
+conventions:
+.TP
+.BR run (1)
+run tasks from the nearest
+.IR run.toml .
+.TP
+.BR mnn (1)
+update system and user package managers, optionally on a schedule.
+.TP
+.BR rnm (1)
+rename files and directories to one case style, with rollback.
+.TP
+.BR audit (1)
+harden file permissions in a directory tree.
+.SH COMMON OPTIONS
+.TP
+.BR \-h ", " \-\-help
+Show help.
+.TP
+.BR \-V ", " \-\-version
+Print
+.IR "TOOL (easyutils) VERSION" .
+.TP
+.BR \-n ", " \-\-dry\-run
+Show what would happen and change nothing.
+.TP
+.B \-\-no\-color
+Disable colored output (also honoured through
+.BR NO_COLOR ).
+.TP
+.B \-\-no\-log
+Do not write log files (not
+.BR audit ).
+.TP
+.BR \-\-self\-update ", " \-\-self\-uninstall ", " \-\-self\-purge
+Update easyutils, remove it, or remove it together with its configuration and
+logs, through the installed
+.IR install.sh .
+Refused when the tools run from a checkout or from the Nix store.
+.SH EXIT STATUS
+.TP
+.B 0
+Success.
+.TP
+.B 1
+Failure.
+.TP
+.B 2
+Usage error.
+.TP
+.B 78
+Configuration error.
+.TP
+.BR 129 ", " 130 ", " 143
+Stopped by SIGHUP, SIGINT or SIGTERM.
+.SH FILES
+.TP
+.I $XDG_CONFIG_HOME/easyutils/TOOL.toml
+Configuration (default
+.IR ~/.config ).
+Files that are symlinks, owned by someone else or writable by group or others
+are refused.
+.TP
+.I $XDG_STATE_HOME/easyutils/TOOL/
+Logs, journals, locks and trust (default
+.IR ~/.local/state ).
+.TP
+.I PREFIX/share/easyutils/
+The installed versions, the
+.I current
+link, the installed tool list
+.RI ( TOOLS )
+and the links the installer created
+.RI ( MANIFEST ).
+.SH INSTALLATION
+.nf
+curl \-fsSL https://sh.fkp.my.id/easyutils/install.sh | bash
+curl \-fsSL https://sh.fkp.my.id/easyutils/install.sh | bash \-s \-\- \-\-only run,rnm
+.fi
+.PP
+The installer verifies the release checksums, and the GPG signature when
+.B gpg
+is installed, against the key
+.BR 440D2C6DF110AF257A97C26507723A92A04788B3 .
+.SH SEE ALSO
+.BR run (1),
+.BR mnn (1),
+.BR rnm (1),
+.BR audit (1)

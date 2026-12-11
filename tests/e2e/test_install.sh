@@ -1,0 +1,216 @@
+#!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: 2026 Farhan Kurnia Pratama
+#
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+# Builds signed releases, serves them on 127.0.0.1 and drives install.sh through
+# install, update, rollback, tampering, tool selection, uninstall and purge.
+
+set -uo pipefail
+ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
+# shellcheck source=../lib/assert.sh
+source -- "$ROOT/tests/lib/assert.sh"
+
+for cmd in python3 gpg git sha512sum b2sum sha256sum md5sum curl; do
+  if ! command -v "$cmd" > /dev/null 2>&1; then
+    printf 'test_install.sh: skipped, %s is missing\n' "$cmd"
+    exit 0
+  fi
+done
+
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/eu-e2e.XXXXXX")
+SERVER=
+cleanup()
+{
+  [[ -z $SERVER ]] || kill "$SERVER" 2> /dev/null
+  gpgconf --homedir "$WORK/gnupg" --kill all > /dev/null 2>&1
+  gpgconf --homedir "$WORK/evil" --kill all > /dev/null 2>&1
+  rm -rf -- "$WORK"
+}
+trap cleanup EXIT
+
+newkey()
+{
+  mkdir -m 700 "$1"
+  gpg --homedir "$1" --batch --quiet --passphrase '' --quick-gen-key "$2 <$2@example.invalid>" ed25519 sign never 2> /dev/null
+  gpg --homedir "$1" --batch --with-colons --list-keys 2> /dev/null | awk -F: '$1 == "fpr" { print $10; exit }'
+}
+FPR=$(newkey "$WORK/gnupg" release)
+newkey "$WORK/evil" evil > /dev/null
+gpg --homedir "$WORK/gnupg" --batch --armor --export "$FPR" > "$WORK/release.asc"
+
+sign()
+{
+  local dir=$1 home=${2:-$WORK/gnupg} f
+  for f in SHA512SUMS B2SUMS SHA256SUMS; do
+    rm -f -- "$dir/$f.asc"
+    gpg --homedir "$home" --batch --yes --armor --detach-sign --output "$dir/$f.asc" "$dir/$f" 2> /dev/null
+  done
+}
+
+sums()
+{
+  (cd -- "$1" && for pair in sha256sum:SHA256SUMS sha512sum:SHA512SUMS b2sum:B2SUMS md5sum:MD5SUMS; do
+    "${pair%%:*}" -- easyutils-*.tar.gz install.sh > "${pair##*:}"
+  done)
+}
+
+# Release v1.0.0 straight from the tree, and a v1.0.1 / broken v1.0.2 derived from it.
+mkdir -p "$WORK/www/v1.0.0"
+"$ROOT/scripts/dist.sh" "$WORK/www/v1.0.0" > /dev/null || exit 1
+sign "$WORK/www/v1.0.0"
+
+derive()
+{
+  local from=$1 to=$2 broken=${3-} dir=$WORK/www/v$2 src=$WORK/build
+  rm -rf -- "$src"
+  mkdir -p -- "$src" "$dir"
+  tar -xzf "$WORK/www/v$from/easyutils-$from.tar.gz" -C "$src"
+  mv -- "$src/easyutils-$from" "$src/easyutils-$to"
+  sed -i "s/^EASYUTILS_VERSION=.*/EASYUTILS_VERSION=$to/" "$src/easyutils-$to/lib/std/version.sh"
+  if [[ -n $broken ]]; then
+    printf '#!/usr/bin/env bash\nexit 1\n' > "$src/easyutils-$to/bin/run"
+  fi
+  tar -czf "$dir/easyutils-$to.tar.gz" -C "$src" "easyutils-$to"
+  cp -- "$src/easyutils-$to/install.sh" "$dir/install.sh"
+  sums "$dir"
+  sign "$dir"
+}
+derive 1.0.0 1.0.1
+derive 1.0.0 1.0.2 broken
+
+printf 'v1.0.0\n' > "$WORK/www/latest"
+(cd -- "$WORK/www" && exec python3 -u -m http.server 0 --bind 127.0.0.1 > "$WORK/server.log" 2>&1) &
+SERVER=$!
+for _ in $(seq 50); do
+  PORT=$(sed -n 's/.*port \([0-9][0-9]*\).*/\1/p' "$WORK/server.log" | head -1)
+  [[ -n $PORT ]] && break
+  sleep 0.1
+done
+[[ -n ${PORT-} ]] || {
+  printf 'test_install.sh: http server did not start\n' >&2
+  exit 1
+}
+
+export HOME=$WORK/home XDG_CONFIG_HOME=$WORK/home/.config XDG_STATE_HOME=$WORK/home/.local/state XDG_DATA_HOME=$WORK/home/.local/share
+mkdir -p "$HOME"
+export EASYUTILS_TEST_URL=http://127.0.0.1:$PORT EASYUTILS_TEST_KEY=$WORK/release.asc EASYUTILS_TEST_FINGERPRINT=$FPR
+PREFIX="$WORK/pre fix"
+BASE=$PREFIX/share/easyutils
+INSTALLER=$WORK/www/v1.0.0/install.sh
+
+inst()
+{
+  bash "$INSTALLER" "$@" --prefix "$PREFIX" > "$WORK/out" 2>&1
+}
+
+inst --only run,rnm
+assert_eq 0 "$?" "install --only succeeds"
+assert_eq "run (easyutils) 1.0.0" "$("$PREFIX/bin/run" -V 2> /dev/null)" "installed run reports 1.0.0"
+assert_true "rnm is linked" test -L "$PREFIX/bin/rnm"
+assert_false "mnn is not linked" test -e "$PREFIX/bin/mnn"
+assert_true "run's man page is linked" test -L "$PREFIX/share/man/man1/run.1"
+assert_false "mnn's completion is not linked" test -e "$PREFIX/share/bash-completion/completions/mnn"
+assert_eq "run rnm" "$(cat "$BASE/TOOLS")" "the selection is recorded"
+assert_contains "signature ok" "$(cat "$WORK/out")" "the signature is checked"
+
+inst
+assert_contains "already installed" "$(cat "$WORK/out")" "a second install is a no-op"
+
+printf 'v1.0.1\n' > "$WORK/www/latest"
+inst update
+assert_eq 0 "$?" "update succeeds"
+assert_eq "run (easyutils) 1.0.1" "$("$PREFIX/bin/run" -V 2> /dev/null)" "update installs 1.0.1"
+assert_eq "run rnm" "$(cat "$BASE/TOOLS")" "update keeps the selection"
+assert_true "the previous version is kept" test -d "$BASE/versions/1.0.0"
+
+inst update
+assert_contains "already the latest" "$(cat "$WORK/out")" "update is a no-op on the latest"
+
+inst --version v1.0.2
+assert_eq 1 "$?" "a release that fails its self-test is refused"
+assert_eq "run (easyutils) 1.0.1" "$("$PREFIX/bin/run" -V 2> /dev/null)" "a failed self-test rolls back to 1.0.1"
+
+cp -- "$WORK/www/v1.0.1/easyutils-1.0.1.tar.gz" "$WORK/good.tar.gz"
+printf 'x' >> "$WORK/www/v1.0.1/easyutils-1.0.1.tar.gz"
+inst --version v1.0.1 --force
+assert_eq 1 "$?" "a tampered archive is refused"
+assert_contains "checksum mismatch" "$(cat "$WORK/out")" "the refusal names the checksum"
+cp -- "$WORK/good.tar.gz" "$WORK/www/v1.0.1/easyutils-1.0.1.tar.gz"
+
+sign "$WORK/www/v1.0.1" "$WORK/evil"
+inst --version v1.0.1 --force
+assert_eq 1 "$?" "a signature from another key is refused"
+assert_contains "bad signature" "$(cat "$WORK/out")" "the refusal names the signature"
+sign "$WORK/www/v1.0.1"
+
+rm -f -- "$WORK/www/v1.0.1/"*.asc
+inst --version v1.0.1 --force
+assert_eq 1 "$?" "a missing signature is refused when gpg is available"
+sign "$WORK/www/v1.0.1"
+
+mkdir -p "$WORK/nogpg"
+IFS=: read -r -a path_dirs <<< "$PATH"
+for dir in "${path_dirs[@]}"; do
+  for cmd in "$dir"/*; do
+    name=${cmd##*/}
+    [[ -x $cmd && ! -d $cmd && $name != gpg* && ! -e $WORK/nogpg/$name ]] && ln -s "$cmd" "$WORK/nogpg/$name"
+  done
+done
+PATH=$WORK/nogpg "$WORK/nogpg/bash" "$INSTALLER" --version v1.0.1 --force --verify-signature --prefix "$PREFIX" > "$WORK/out" 2>&1
+assert_eq 1 "$?" "--verify-signature fails without gpg"
+PATH=$WORK/nogpg "$WORK/nogpg/bash" "$INSTALLER" --version v1.0.1 --force --prefix "$PREFIX" > "$WORK/out" 2>&1
+assert_eq 0 "$?" "without gpg the checksum alone is accepted"
+assert_contains "checking checksums only" "$(cat "$WORK/out")" "missing gpg is reported"
+
+inst --exclude audit,mnn --version v1.0.1
+assert_eq 0 "$?" "changing the selection reinstalls"
+assert_eq "run rnm" "$(cat "$BASE/TOOLS")" "--exclude records the remaining tools"
+inst --only mnn,run --version v1.0.1
+assert_true "a newly selected tool is linked" test -L "$PREFIX/bin/mnn"
+assert_false "a deselected tool is unlinked" test -e "$PREFIX/bin/rnm"
+
+inst --only nope
+assert_eq 2 "$?" "an unknown tool is a usage error"
+inst --only run --exclude mnn
+assert_eq 2 "$?" "--only and --exclude cannot be combined"
+
+inst --only run,mnn --version v1.0.1
+rm -f -- "$PREFIX/bin/run"
+printf 'mine\n' > "$PREFIX/bin/run"
+inst --only run --version v1.0.1
+assert_eq 1 "$?" "a foreign file at a link path is not replaced"
+assert_eq mine "$(cat "$PREFIX/bin/run")" "the foreign file is untouched"
+inst --only run --version v1.0.1 --force
+assert_eq 0 "$?" "--force moves the foreign file aside"
+assert_eq mine "$(cat "$BASE/backup/run")" "the foreign file is kept in backup/"
+assert_true "run is linked again" test -L "$PREFIX/bin/run"
+rm -rf -- "$BASE/backup"
+
+head -c 3000 "$INSTALLER" | bash -s -- --prefix "$WORK/truncated" > /dev/null 2>&1
+assert_false "a truncated installer installs nothing" test -e "$WORK/truncated"
+
+HOME=$WORK/home "$PREFIX/bin/run" --self-update > "$WORK/out" 2>&1
+assert_contains "already the latest" "$(cat "$WORK/out")" "run --self-update goes through the installed installer"
+
+mkdir -p "$XDG_CONFIG_HOME/easyutils" "$XDG_STATE_HOME/easyutils/run"
+printf 'schema = 1\n' > "$XDG_CONFIG_HOME/easyutils/run.toml"
+inst uninstall
+assert_eq 0 "$?" "uninstall succeeds"
+assert_false "uninstall removes the links" test -e "$PREFIX/bin/run"
+assert_false "uninstall removes the install directory" test -e "$BASE"
+assert_true "uninstall keeps the configuration" test -f "$XDG_CONFIG_HOME/easyutils/run.toml"
+
+inst --only run --version v1.0.1
+inst purge
+assert_eq 1 "$?" "purge without a terminal needs -y"
+inst purge -y
+assert_eq 0 "$?" "purge -y succeeds"
+assert_false "purge removes the configuration" test -e "$XDG_CONFIG_HOME/easyutils"
+assert_false "purge removes the state" test -e "$XDG_STATE_HOME/easyutils"
+
+EASYUTILS_TEST_URL=https://example.com bash "$INSTALLER" --prefix "$PREFIX" > "$WORK/out" 2>&1
+assert_eq 1 "$?" "the test URL override only accepts 127.0.0.1"
+
+test_finish
