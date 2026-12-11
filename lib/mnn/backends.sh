@@ -6,11 +6,37 @@
 # shellcheck disable=SC2034,SC2016
 [[ ${_MNN_BACKENDS_LOADED-} == 1 ]] && return 0
 _MNN_BACKENDS_LOADED=1
+std::core::import cli
 
 mnn::backends::quote()
 {
   local s=$1
   printf "'%s'" "${s//\'/\'\\\'\'}"
+}
+
+mnn::backends::check_path()
+{
+  local path=$1
+  [[ $path == /* ]] || std::cli::die "scheduler path must be absolute: $path"
+  if [[ $path == *[[:cntrl:]\"\'\$\`\\%]* ]]; then
+    std::cli::die "scheduler path contains a character that init systems would interpret: $path"
+  fi
+}
+
+mnn::backends::check_name()
+{
+  [[ $1 =~ ^[a-z][a-z0-9_-]*$ ]] || std::cli::die "invalid job name: $1"
+}
+
+mnn::backends::xml_escape()
+{
+  local s=$1
+  s=${s//&/&amp;}
+  s=${s//</&lt;}
+  s=${s//>/&gt;}
+  s=${s//\"/&quot;}
+  s=${s//\'/&apos;}
+  printf '%s' "$s"
 }
 
 mnn::backends::render_systemd_scheduler_service()
@@ -42,10 +68,13 @@ mnn::backends::render_cron_line()
 mnn::backends::render_launchd()
 {
   local name=$1 exec_bin=$2
+  mnn::backends::check_name "$name"
+  mnn::backends::check_path "$exec_bin"
+  exec_bin=$(mnn::backends::xml_escape "$exec_bin")
   printf '<?xml version="1.0" encoding="UTF-8"?>\n'
   printf '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
   printf '<plist version="1.0">\n<dict>\n'
-  printf '  <key>Label</key>\n  <string>com.archive.mnn.%s</string>\n' "$name"
+  printf '  <key>Label</key>\n  <string>id.my.fkp.easyutils.mnn.%s</string>\n' "$name"
   printf '  <key>ProgramArguments</key>\n  <array>\n'
   printf '    <string>%s</string>\n' "$exec_bin" "--scheduler" "$name"
   printf '  </array>\n  <key>RunAtLoad</key>\n  <true/>\n  <key>KeepAlive</key>\n  <true/>\n'
@@ -54,21 +83,27 @@ mnn::backends::render_launchd()
 
 mnn::backends::render_service_script()
 {
-  local init=$1 name=$2 exec_line=$3
+  local init=$1 name=$2 exec_bin=$3 user=${4-} quoted
+  mnn::backends::check_name "$name"
+  if [[ $init == openrc || $init == sysvinit ]]; then
+    [[ $user =~ ^[a-z_][a-z0-9_-]*$ ]] || std::cli::die "invalid service user: $user"
+  fi
+  mnn::backends::check_path "$exec_bin"
+  quoted=$(mnn::backends::quote "$exec_bin")
   case $init in
     runit)
-      printf '#!/bin/sh\nexec %s\n' "$exec_line"
+      printf '#!/bin/sh\nexec %s --scheduler %s\n' "$quoted" "$name"
       ;;
     dinit)
-      printf 'type = process\ncommand = %s\nrestart = true\n' "$exec_line"
+      printf 'type = process\ncommand = "%s" --scheduler %s\nrestart = true\n' "$exec_bin" "$name"
       ;;
     openrc)
-      printf '#!/sbin/openrc-run\n\ndescription="mnn job %s"\ncommand="%s"\ncommand_background=true\n\ndepend() {\n  need localmount\n}\n' "$name" "${exec_line%% *}"
+      printf '#!/sbin/openrc-run\n\ndescription="mnn job %s"\ncommand="%s"\ncommand_args="--scheduler %s"\ncommand_user="%s"\ncommand_background=true\npidfile="/run/mnn-%s.pid"\n\ndepend() {\n  need localmount\n}\n' "$name" "$exec_bin" "$name" "$user" "$name"
       ;;
     sysvinit)
-
-      printf '#!/bin/sh\n### BEGIN INIT INFO\n# Provides: mnn-%s\n# Required-Start: $local_fs\n# Default-Start: 2 3 4 5\n# Default-Stop: 0 1 6\n# Short-Description: mnn job %s\n### END INIT INFO\ncase "$1" in\n  start) %s & ;;\n  *) exit 0 ;;\nesac\n' "$name" "$name" "$exec_line"
+      printf '#!/bin/sh\n### BEGIN INIT INFO\n# Provides: mnn-%s\n# Required-Start: $local_fs\n# Default-Start: 2 3 4 5\n# Default-Stop: 0 1 6\n# Short-Description: mnn job %s\n### END INIT INFO\ncase "$1" in\n  start) su -s /bin/sh -c "exec %s --scheduler %s" %s & ;;\n  *) exit 0 ;;\nesac\n' "$name" "$name" "$quoted" "$name" "$user"
       ;;
+    *) std::cli::die "unknown init system: $init" ;;
   esac
 }
 

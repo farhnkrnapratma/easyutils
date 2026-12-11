@@ -19,6 +19,22 @@ std::fs::mktemp()
   _STD_TMP_OUT=$tmp
 }
 
+std::fs::tmpfile()
+{
+  local tmp
+  tmp=$(mktemp -- "${TMPDIR:-/tmp}/$STD_TOOL.XXXXXX") || return 1
+  _STD_TMP+=("$tmp")
+  _STD_TMP_OUT=$tmp
+}
+
+std::fs::tmpdir()
+{
+  local tmp
+  tmp=$(mktemp -d -- "${TMPDIR:-/tmp}/$STD_TOOL.XXXXXX") || return 1
+  _STD_TMP+=("$tmp")
+  _STD_TMP_OUT=$tmp
+}
+
 std::fs::require_owned_dir()
 {
   local dir=$1 mode

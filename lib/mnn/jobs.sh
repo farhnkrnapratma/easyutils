@@ -6,7 +6,7 @@
 # shellcheck disable=SC2034,SC2004
 [[ ${_MNN_JOBS_LOADED-} == 1 ]] && return 0
 _MNN_JOBS_LOADED=1
-std::core::import cli config lock log notify toml mnn/schedule mnn/backends mnn/sync
+std::core::import cli config fs lock log notify toml mnn/schedule mnn/backends mnn/sync
 
 mnn::jobs::load_jobs()
 {
@@ -427,6 +427,7 @@ mnn::jobs::render_systemd()
 {
   local level=$1
   printf '### mnn.service\n'
+  mnn::backends::check_path "$MNN_EXEC"
   mnn::backends::render_systemd_scheduler_service \
     "$(mnn::backends::quote "$MNN_EXEC") --scheduler-all" \
     "$(id -un)" "$(id -gn)" "$level" "$(mnn::jobs::service_env)"
@@ -435,6 +436,8 @@ mnn::jobs::render_systemd()
 mnn::jobs::exec_line()
 {
   local name=$1 mode=$2
+  mnn::backends::check_name "$name"
+  mnn::backends::check_path "$MNN_EXEC"
   printf '%s --%s %s' "$(mnn::backends::quote "$MNN_EXEC")" "$mode" "$(mnn::backends::quote "$name")"
 }
 
@@ -474,7 +477,7 @@ mnn::jobs::render_all()
         ;;
       runit | dinit | openrc | sysvinit)
         printf '# %s (%s, scheduler loop)\n' "$name" "$backend"
-        mnn::backends::render_service_script "$backend" "$name" "$(mnn::jobs::exec_line "$name" scheduler)"
+        mnn::backends::render_service_script "$backend" "$name" "$MNN_EXEC" "$(id -un)"
         ;;
       schtasks) mnn::jobs::schtasks_command "$name" ;;
       *) std::cli::die "unknown backend: $backend" ;;
@@ -513,7 +516,7 @@ mnn::jobs::install_user_service()
       runit)
         dir="${XDG_CONFIG_HOME:-$HOME/.config}/sv/mnn-$name"
         path="$dir/run"
-        body=$(mnn::backends::render_service_script runit "$name" "$(mnn::jobs::exec_line "$name" scheduler)")
+        body=$(mnn::backends::render_service_script runit "$name" "$MNN_EXEC")
         if ((STD_DRY_RUN)); then
           std::log::dry "write $path and link it into ${XDG_CONFIG_HOME:-$HOME/.config}/service"
           continue
@@ -526,7 +529,7 @@ mnn::jobs::install_user_service()
         ;;
       dinit)
         path="${XDG_CONFIG_HOME:-$HOME/.config}/dinit.d/mnn-$name"
-        body=$(mnn::backends::render_service_script dinit "$name" "$(mnn::jobs::exec_line "$name" scheduler)")
+        body=$(mnn::backends::render_service_script dinit "$name" "$MNN_EXEC")
         if ((STD_DRY_RUN)); then
           std::log::dry "write $path"
           continue
@@ -536,7 +539,7 @@ mnn::jobs::install_user_service()
         std::log::ok "dinit service mnn-$name written to $path (start it with dinitctl --user)"
         ;;
       launchd)
-        path="$HOME/Library/LaunchAgents/com.archive.mnn.$name.plist"
+        path="$HOME/Library/LaunchAgents/id.my.fkp.easyutils.mnn.$name.plist"
         body=$(mnn::backends::render_launchd "$name" "$MNN_EXEC")
         if ((STD_DRY_RUN)); then
           std::log::dry "write $path and load it with launchctl"
@@ -547,7 +550,7 @@ mnn::jobs::install_user_service()
         if command -v launchctl > /dev/null 2>&1; then
           launchctl load -w "$path" || std::log::warn "launchctl could not load $path"
         fi
-        std::log::ok "launchd agent com.archive.mnn.$name written"
+        std::log::ok "launchd agent id.my.fkp.easyutils.mnn.$name written"
         ;;
       schtasks)
         if ((STD_DRY_RUN)); then
@@ -586,7 +589,7 @@ mnn::jobs::remove_user_service()
         rm -f -- "${XDG_CONFIG_HOME:-$HOME/.config}/dinit.d/mnn-$name"
         ;;
       launchd)
-        local plist="$HOME/Library/LaunchAgents/com.archive.mnn.$name.plist"
+        local plist="$HOME/Library/LaunchAgents/id.my.fkp.easyutils.mnn.$name.plist"
         if ((STD_DRY_RUN)); then
           std::log::dry "unload and remove $plist"
           continue
@@ -644,7 +647,7 @@ mnn::jobs::init_system_install()
   for name in "${JOB_NAMES[@]}"; do
     mnn::jobs::job_get "$name" enabled true
     [[ $_MJ_VAL == true ]] || continue
-    body=$(mnn::backends::render_service_script "$backend" "$name" "$(mnn::jobs::exec_line "$name" scheduler)")
+    body=$(mnn::backends::render_service_script "$backend" "$name" "$MNN_EXEC" "$(id -un)")
     if ((STD_DRY_RUN)); then
       std::log::dry "stage $dir/mnn-$name"
       continue
@@ -662,7 +665,8 @@ mnn::jobs::cron_install()
   current=$(crontab -l 2> /dev/null || true)
   current=$(printf '%s\n' "$current" | sed '/^# BEGIN mnn schedule$/,/^# END mnn schedule$/d')
   block=$(mnn::jobs::render_all cron)
-  tmp=$(mktemp "${TMPDIR:-/tmp}/mnn-cron.XXXXXX")
+  std::fs::tmpfile || std::cli::die "cannot create a temporary file"
+  tmp=$_STD_TMP_OUT
   {
     printf '%s\n' "$current" | sed '/^$/N;/^\n$/D'
     printf '# BEGIN mnn schedule\n%s\n# END mnn schedule\n' "$block"
@@ -682,7 +686,8 @@ mnn::jobs::cron_remove()
 {
   local current tmp
   current=$(crontab -l 2> /dev/null || true)
-  tmp=$(mktemp "${TMPDIR:-/tmp}/mnn-cron.XXXXXX")
+  std::fs::tmpfile || std::cli::die "cannot create a temporary file"
+  tmp=$_STD_TMP_OUT
   printf '%s\n' "$current" | sed '/^# BEGIN mnn schedule$/,/^# END mnn schedule$/d' > "$tmp"
   if ((STD_DRY_RUN)); then
     std::log::dry "remove mnn entries from the user crontab"

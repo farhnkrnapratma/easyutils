@@ -13,10 +13,17 @@ _std_log_stamp()
   printf -v _STD_TS '%(%Y-%m-%d %H:%M:%S)T' -1
 }
 
+_std_log_clean()
+{
+  _STD_LOG_TEXT=${1//[$'\001'-$'\010'$'\013'-$'\037'$'\177']/?}
+}
+
 std::log::msg()
 {
   local level=$1 color=$2 stream=$3
   shift 3
+  _std_log_clean "$*"
+  set -- "$_STD_LOG_TEXT"
   _std_log_stamp
   if [[ -n ${STD_MSG_FILE-} ]]; then
     printf '%s\t%s\n' "$level" "$*" >> "$STD_MSG_FILE"
@@ -66,7 +73,8 @@ std::log::error()
 
 std::log::dry()
 {
-  printf '[dry-run] %s\n' "$*" >&2
+  _std_log_clean "$*"
+  printf '[dry-run] %s\n' "$_STD_LOG_TEXT" >&2
 }
 
 std::log::file()

@@ -819,12 +819,14 @@ apply_variables()
 
 list_project()
 {
-  local id name width=0
+  local id name width=0 shown
 
   if [[ ${#VAR_ORDER[@]} -gt 0 ]]; then
-    printf 'Variables (%s):\n' "$CONFIG_FILE"
+    std::term::safe shown "$CONFIG_FILE"
+    printf 'Variables (%s):\n' "$shown"
     for name in "${VAR_ORDER[@]}"; do
-      printf '  %s%s%s = %s\n' "$STD_C_VAR" "$name" "$STD_C_RESET" "${!name}"
+      std::term::safe shown "${!name}"
+      printf '  %s%s%s = %s\n' "$STD_C_VAR" "$name" "$STD_C_RESET" "$shown"
     done
     printf '\n'
   fi
@@ -835,15 +837,17 @@ list_project()
   done
   printf 'Targets:\n'
   for id in "${ORDER[@]}"; do
-    printf '  %s%s%s%*s  %s\n' "$STD_C_TARGET" "$id" "$STD_C_RESET" $((width - ${#id})) "" "${CMD[$id]}"
+    std::term::safe shown "${CMD[$id]}"
+    printf '  %s%s%s%*s  %s\n' "$STD_C_TARGET" "$id" "$STD_C_RESET" $((width - ${#id})) "" "$shown"
   done
 }
 
 print_targets()
 {
-  local id
+  local id shown
   for id in "${ORDER[@]}"; do
-    printf '%s\t%s\n' "$id" "${CMD[$id]}"
+    std::term::safe shown "${CMD[$id]}"
+    printf '%s\t%s\n' "$id" "$shown"
   done
 }
 
@@ -877,8 +881,9 @@ stop_children()
 echo_command()
 {
   local prefix="$1"
-  local command="$2"
+  local command
 
+  std::term::safe command "$2"
   printf '%s%s$%s %s\n' "$prefix" "$E_DIM" "$E_RESET" "$command" >&2
 }
 
@@ -912,7 +917,8 @@ run_parallel()
 
   trap 'stop_children; exit 130' INT
   trap 'stop_children; exit 143' TERM
-  RUN_STATUS_DIR=$(mktemp -d "${TMPDIR:-/tmp}/run-status.XXXXXX") || std::cli::die "Cannot create a status directory"
+  std::fs::tmpdir || std::cli::die "Cannot create a status directory"
+  RUN_STATUS_DIR=$_STD_TMP_OUT
   set -m
   std::log::info "Running ${CHILD_LABELS[*]} in parallel; Ctrl+C stops all"
 
@@ -1008,7 +1014,7 @@ record_trusted_project()
 
 require_trusted_project()
 {
-  local id answer name
+  local id answer name shown
 
   check_variable_names "${VAR_ORDER[@]}"
   if is_trusted_project; then
@@ -1023,9 +1029,10 @@ require_trusted_project()
     std::cli::die "$(printf '%q is not trusted yet. Review it with run --list, then run it once in a terminal, or add --trust.' "$CONFIG_FILE")"
   fi
 
-  printf '%s has not been trusted yet. Running it would execute:\n' "$CONFIG_FILE" >&2
+  printf '%q has not been trusted yet. Running it would execute:\n' "$CONFIG_FILE" >&2
   for id in "${RESOLVED[@]}"; do
-    printf '  %s: %s\n' "$id" "${CMD[$id]}" >&2
+    std::term::safe shown "${CMD[$id]}"
+    printf '  %s: %s\n' "$id" "$shown" >&2
   done
   for name in "${VAR_ORDER[@]}"; do
     printf '  variable %s = %q\n' "$name" "${VARS[$name]}" >&2
@@ -1142,6 +1149,13 @@ parse_args()
   done
 }
 
+_run_on_exit()
+{
+  local status=$?
+  write_log_footer "$status"
+  std::proc::cleanup
+}
+
 main()
 {
   local status=0
@@ -1171,7 +1185,7 @@ main()
   esac
   init_logging || true
   write_log_header
-  trap 'write_log_footer "$?"' EXIT
+  trap _run_on_exit EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
   trap 'on_err "$?" "${LINENO}" "${BASH_COMMAND}"' ERR

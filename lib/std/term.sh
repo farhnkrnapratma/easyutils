@@ -12,6 +12,16 @@ STD_C_RESET='' STD_C_BOLD='' STD_C_RED='' STD_C_GREEN='' STD_C_YELLOW='' STD_C_B
 STD_UTF8=0
 STD_SYM_OK=+ STD_SYM_ERR=x STD_SYM_WARN=! STD_SYM_SKIP=-
 
+std::term::safe()
+{
+  local -n _sts_out=$1
+  if [[ $2 == *[[:cntrl:]]* ]]; then
+    printf -v _sts_out '%q' "$2"
+  else
+    _sts_out=$2
+  fi
+}
+
 std::term::init_symbols()
 {
   case $STD_USER_LOCALE in

@@ -274,7 +274,8 @@ _rnm_collect()
   local root=$1 rec id type path rel depth rest tmp_list root_dev
   local -a ids=() types=() paths=()
   root_dev=$(stat -c '%d' -- "$root" 2> /dev/null || stat -f '%d' -- "$root")
-  tmp_list=$(mktemp "${TMPDIR:-/tmp}/rnm-list.XXXXXX")
+  std::fs::tmpfile || std::cli::die "cannot create a temporary file"
+  tmp_list=$_STD_TMP_OUT
   if ! find "$root" -xdev -mindepth 1 -printf '%D:%i\t%y\t%p\0' > "$tmp_list" 2> /dev/null; then
     if ! find "$root" -xdev -mindepth 1 -print0 > "$tmp_list" 2> /dev/null; then
       rm -f -- "$tmp_list"
