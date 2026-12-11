@@ -133,6 +133,12 @@ assert_true "the previous version is kept" test -d "$BASE/versions/1.0.0"
 inst update
 assert_contains "already the latest" "$(cat "$WORK/out")" "update is a no-op on the latest"
 
+printf 'v1.0.0\n' > "$WORK/www/latest"
+inst update
+assert_eq 1 "$?" "update refuses a latest that is older than the installed version"
+assert_contains "older than the installed" "$(cat "$WORK/out")" "the downgrade refusal is explained"
+printf 'v1.0.1\n' > "$WORK/www/latest"
+
 inst --version v1.0.2
 assert_eq 1 "$?" "a release that fails its self-test is refused"
 assert_eq "run (easyutils) 1.0.1" "$("$PREFIX/bin/run" -V 2> /dev/null)" "a failed self-test rolls back to 1.0.1"

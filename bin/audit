@@ -95,6 +95,11 @@ esac
 queue_fix()
 {
   local path=$1 mode=$2 label=$3
+  if [[ $mode == 644 && ! -O ${path%/*} ]]; then
+    std::log::warn "Audit: not loosening $path to 644: its directory is not yours, so its entry could be swapped"
+    ISSUES=$((ISSUES + 1))
+    return 0
+  fi
   ISSUES=$((ISSUES + 1))
   std::log::info "Audit: $label: $path"
   case $mode in

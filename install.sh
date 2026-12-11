@@ -290,7 +290,8 @@ eu_unpack()
   eu_check_tarball "$tarball" "easyutils-$v"
   dir=$EU_TMP/unpack
   mkdir -p -- "$dir"
-  tar -xzf "$tarball" -C "$dir" --no-same-owner 2> /dev/null || tar -xzf "$tarball" -C "$dir" || eu_die "cannot unpack $tarball"
+  tar -xzf "$tarball" -C "$dir" --no-same-owner --no-same-permissions 2> /dev/null \
+    || tar -xzf "$tarball" -C "$dir" || eu_die "cannot unpack $tarball"
   EU_SRC=$dir/easyutils-$v
 }
 
@@ -539,9 +540,32 @@ eu_hints()
   fi
 }
 
+eu_older()
+{
+  printf '%s %s\n' "$1" "$2" | awk '
+    function key(v, a, n) {
+      n = split(v, a, /[.-]/)
+      return sprintf("%09d%09d%09d%09d", a[1], a[2], a[3], n > 4 ? a[5] : 999999999)
+    }
+    { exit !(key($1) < key($2)) }'
+}
+
+eu_check_system_prefix()
+{
+  local dir owner mode
+  for dir in "$EU_PREFIX" "$EU_PREFIX/bin" "$EU_PREFIX/share" "$EU_PREFIX/share/man" "$EU_PREFIX/share/man/man1"; do
+    [ -e "$dir" ] || continue
+    [ ! -L "$dir" ] || eu_die "refusing a symlinked system directory: $dir"
+    owner=$(stat -c %u -- "$dir" 2> /dev/null || stat -f %u -- "$dir")
+    mode=$(stat -c %a -- "$dir" 2> /dev/null || stat -f %Lp -- "$dir")
+    [ "$owner" = 0 ] || eu_die "$dir is not owned by root; a system install would trust its owner"
+    [ $((0$mode & 022)) = 0 ] || eu_die "$dir is writable by group or others"
+  done
+}
+
 eu_do_install()
 {
-  local v src
+  local v src current
   eu_check_deps
   eu_select_tools
   if [ -n "$EU_FROM_DIR" ]; then
@@ -561,10 +585,15 @@ eu_do_install()
       else
         v=$(eu_latest_version)
       fi
-      if [ "$EU_COMMAND" = update ] && [ "$(eu_current_version || true)" = "$v" ] && [ "$EU_FORCE" != 1 ] \
-        && [ -z "$EU_ONLY$EU_EXCLUDE" ]; then
-        eu_log "easyutils $v is already the latest"
-        return 0
+      if [ "$EU_COMMAND" = update ] && [ -z "$EU_VERSION" ]; then
+        current=$(eu_current_version || true)
+        if [ "$current" = "$v" ] && [ "$EU_FORCE" != 1 ] && [ -z "$EU_ONLY$EU_EXCLUDE" ]; then
+          eu_log "easyutils $v is already the latest"
+          return 0
+        fi
+        if [ -n "$current" ] && eu_older "$v" "$current"; then
+          eu_die "the latest release $v is older than the installed $current; pass --version to downgrade"
+        fi
       fi
       eu_download "$v"
     fi
@@ -573,6 +602,7 @@ eu_do_install()
     src=$EU_SRC
     [ "$(eu_tree_version "$src")" = "$v" ] || eu_die "the archive does not contain version $v"
   fi
+  [ "$EU_SYSTEM" != 1 ] || eu_check_system_prefix
   eu_lock
   eu_legacy_check
   eu_install_tree "$src" "$v"
