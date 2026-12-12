@@ -79,7 +79,7 @@ stdenvNoCC.mkDerivation {
   '';
 
   meta = {
-    description = "Consistent Bash utilities: run (task runner), mnn (package updates), rnm (rename), audit (permissions)";
+    description = "A collection of small, consistent command-line utilities";
     homepage = "https://github.com/farhnkrnapratma/easyutils";
     license = with lib.licenses; [
       mit

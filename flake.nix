@@ -1,5 +1,5 @@
 {
-  description = "easyutils: consistent Bash utilities (run, mnn, rnm, audit)";
+  description = "easyutils: a collection of small, consistent command-line utilities";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";

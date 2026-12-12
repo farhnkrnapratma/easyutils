@@ -1,6 +1,6 @@
 # easyutils
 
-Consistent Bash utilities that share one standard library:
+A collection of small, consistent command-line utilities built on one shared Bash standard library. It currently includes:
 
 | Tool | What it does |
 | --- | --- |

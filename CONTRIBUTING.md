@@ -33,8 +33,7 @@ Tests use the small assertion helpers in `tests/lib/assert.sh`; each `tests/*/te
 
 1. Bump `EASYUTILS_VERSION` in `lib/std/version.sh`, the `.TH` lines of the manual pages and `CHANGELOG.md` on a `release/X.Y.Z` branch, merge it into `main` and push the signed tag `vX.Y.Z`.
 2. CircleCI builds the archive and checksum files and creates a draft GitHub release.
-3. `run release vX.Y.Z` rebuilds the archive locally, checks it matches CI, signs the checksum files with the release key (pinentry asks for the passphrase), uploads the signatures and publishes the release.
-4. Approve the `hold-publish` job in CircleCI; it verifies the signatures and uploads `install.sh` and `latest` to `sh.fkp.my.id`.
+3. `run release vX.Y.Z` rebuilds the archive locally, checks it matches CI, signs the checksum files with the release key (pinentry asks for the passphrase), uploads the signatures, publishes the release, and uploads `install.sh` (and `latest` for a stable release) to `sh.fkp.my.id` with your `wrangler login`.
 
 ## Submitting changes
 
