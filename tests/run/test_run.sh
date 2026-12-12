@@ -9,7 +9,7 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/runtest.XXXXXX")
 trap 'rm -rf -- "$WORK"' EXIT
 export HOME=$WORK/home XDG_STATE_HOME=$WORK/state XDG_CONFIG_HOME=$WORK/cfg XDG_DATA_HOME=$WORK/data
 mkdir -p -- "$HOME" "$WORK/proj" "$WORK/bin"
-for tool in cut find xargs cksum mktemp sleep bash sh cat env sha256sum tr wc install ln mkdir chmod cp mv rm stat sed grep head sort date id uname dirname basename printf od tail; do
+for tool in cut find xargs cksum mktemp sleep bash sh cat env sha256sum tr wc install ln getent mkdir chmod cp mv rm stat sed grep head sort date id uname dirname basename printf od tail; do
   p=$(command -v "$tool" 2> /dev/null) && ln -sf -- "$p" "$WORK/bin/$tool"
 done
 export PATH=$WORK/bin

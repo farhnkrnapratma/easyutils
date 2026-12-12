@@ -47,13 +47,16 @@ std::fs::mode()
 
 std::fs::shared_writable()
 {
-  local mode gid
+  local mode gid members
   mode=$(std::fs::mode "$1") || return 1
   ((8#$mode & 002)) && return 0
   ((8#$mode & 020)) || return 1
   gid=$(stat -c '%g' -- "$1" 2> /dev/null || stat -f '%g' -- "$1" 2> /dev/null) || return 0
-  # A user private group (named after the user, umask 002 on Debian and Ubuntu) has no other members.
-  [[ $gid != "$(id -g)" || $(id -gn) != "$(id -un)" ]]
+  [[ $gid == "$(id -g)" && $(id -gn) == "$(id -un)" ]] || return 0
+  # A user private group (umask 002 on Debian and Ubuntu) is safe only if nobody else is in it.
+  members=$(getent group "$gid" 2> /dev/null) || return 0
+  members=${members##*:}
+  [[ -n $members && $members != "$(id -un)" ]]
 }
 
 std::fs::shared_access()
