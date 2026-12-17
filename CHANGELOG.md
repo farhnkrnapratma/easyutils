@@ -2,7 +2,7 @@
 
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org).
 
-## 1.0.0
+## 1.0.0-rc.1
 
 First release as easyutils, collecting `run`, `mnn`, `rnm`, `audit` and `hop`.
 
