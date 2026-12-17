@@ -77,12 +77,18 @@
           mnn = only "mnn";
           rnm = only "rnm";
           audit = only "audit";
+          hop = only "hop";
         }
       );
 
       devShells = forAllSystems (pkgs: {
         default = pkgs.mkShell {
-          packages =
+          # The tools in bin/ run straight from the checkout, to try them out.
+          shellHook = ''
+            export PATH="$PWD/bin:$PATH"
+          '';
+          # Tools missing on a platform (kcov on macOS) are left out there.
+          packages = builtins.filter (pkgs.lib.meta.availableOn pkgs.stdenv.hostPlatform) (
             testInputs pkgs
             ++ (with pkgs; [
               shellcheck
@@ -92,7 +98,19 @@
               kcov
               gh
               bun
-            ]);
+              # hop: every shell it integrates with, to try it out
+              zsh
+              fish
+              nushell
+              elvish
+              xonsh
+              powershell
+              tcsh
+              fzf
+              lazygit
+              tmux
+            ])
+          );
         };
       });
 

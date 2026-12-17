@@ -177,7 +177,7 @@ assert_contains "checking checksums only" "$(cat "$WORK/out")" "missing gpg is r
 
 inst --exclude audit,mnn --version v1.0.1
 assert_eq 0 "$?" "changing the selection reinstalls"
-assert_eq "run rnm" "$(cat "$BASE/TOOLS")" "--exclude records the remaining tools"
+assert_eq "run rnm hop" "$(cat "$BASE/TOOLS")" "--exclude records the remaining tools"
 inst --only mnn,run --version v1.0.1
 assert_true "a newly selected tool is linked" test -L "$PREFIX/bin/mnn"
 assert_false "a deselected tool is unlinked" test -e "$PREFIX/bin/rnm"

@@ -23,7 +23,7 @@ Tests use the small assertion helpers in `tests/lib/assert.sh`; each `tests/*/te
 | --- | --- |
 | `bin/` | the four tools |
 | `lib/std/` | the shared `std::` library |
-| `lib/mnn/`, `lib/rnm/` | tool-only modules |
+| `lib/mnn/`, `lib/rnm/`, `lib/hop/` | tool-only modules |
 | `share/man/man1/`, `share/completions/` | manual pages and shell completions |
 | `install.sh` | the release installer |
 | `scripts/` | `check.sh`, `dist.sh`, `release.sh` |

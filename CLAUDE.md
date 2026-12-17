@@ -10,10 +10,10 @@ This repo uses **git-flow-next** (classic preset — https://git-flow.sh/). The 
 
 ## Project
 
-easyutils is four Bash 4.4+ tools (`bin/run`, `bin/mnn`, `bin/rnm`, `bin/audit`) on one library:
+easyutils is five Bash 4.4+ tools (`bin/run`, `bin/mnn`, `bin/rnm`, `bin/audit`, `bin/hop`) on one library:
 
 - `lib/std/*.sh` — shared modules. Public functions are `std::<module>::<fn>`, private ones `_std_<module>_<fn>`, globals `STD_*`. Load modules with `std::core::import <module>...`, never `source` them directly.
-- `lib/mnn/*.sh`, `lib/rnm/*.sh` — tool-only modules (`mnn::<module>::<fn>`, `rnm::core::<fn>`).
+- `lib/mnn/*.sh`, `lib/rnm/*.sh`, `lib/hop/*.sh` — tool-only modules (`mnn::<module>::<fn>`, `rnm::core::<fn>`, `hop::<module>::<fn>`).
 - `lib/std/boot.sh` — the bash version and POSIX-mode checks. Each tool's first lines only locate the library, in POSIX sh, and source it.
 - `install.sh` — the release installer. It must stay bash 3.2 safe (no associative arrays, namerefs, `mapfile` or `${x,,}`), and nothing may run before `main "$@"` on its last line.
 - `share/man/man1/`, `share/completions/{bash,zsh,fish,nu}/` — keep them in sync with every flag change; `tests/docs` checks it.

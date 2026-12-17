@@ -11,7 +11,7 @@
 EU_REPO_URL=https://github.com/farhnkrnapratma/easyutils
 EU_LATEST_URL=https://sh.fkp.my.id/easyutils/latest
 EU_FINGERPRINT=440D2C6DF110AF257A97C26507723A92A04788B3
-EU_TOOLS="run mnn rnm audit"
+EU_TOOLS="run mnn rnm audit hop"
 
 eu_key()
 {
@@ -38,7 +38,7 @@ eu_usage()
   cat << 'USAGE'
 Usage: install.sh [COMMAND] [OPTIONS]
 
-Install, update or remove easyutils (run, mnn, rnm, audit).
+Install, update or remove easyutils (run, mnn, rnm, audit, hop).
 
 Commands:
   install     install a release (default)
@@ -49,7 +49,7 @@ Commands:
 
 Options:
   --version VERSION     install VERSION (for example v1.0.0) instead of the latest
-  --only TOOL[,TOOL]    install only these tools (run, mnn, rnm, audit)
+  --only TOOL[,TOOL]    install only these tools (run, mnn, rnm, audit, hop)
   --exclude TOOL[,TOOL] install every tool except these
   --prefix DIR          install under DIR (default: ~/.local)
   --system              install under /usr/local (run as root)

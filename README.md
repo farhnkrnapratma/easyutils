@@ -10,6 +10,7 @@ A collection of small, consistent command-line utilities built on one shared Bas
 | `mnn` | Updates system and user package managers (apt, dnf, pacman, brew, nix, flatpak, cargo, npm, uv and more) from a regular account, optionally on a schedule. |
 | `rnm` | Renames files and directories to one case style, deepest first, with a journal that makes every run reversible. |
 | `audit` | Hardens file permissions in a directory tree and reports unencrypted `.env` files. |
+| `hop` | Picks a shell from a menu and sets up bash, zsh, fish, nushell, elvish, xonsh, PowerShell and tcsh around it: key bindings, a guide and a startup check, all from one config file. |
 
 Every tool answers `-h`, `-V`, `-n`, `--no-color` and `--self-update`, writes its configuration to `$XDG_CONFIG_HOME/easyutils/<tool>.toml` and its logs and state to `$XDG_STATE_HOME/easyutils/<tool>/`, and uses the same exit codes: 0 success, 1 failure, 2 usage error, 78 configuration error, 130/143 interrupted. See `man easyutils`.
 
@@ -58,7 +59,7 @@ rnm --rollback last        # undo the last rename
 audit -a ~/secrets         # report permission problems without changing them
 ```
 
-Each tool has a manual page: `man run`, `man mnn`, `man rnm`, `man audit`.
+Each tool has a manual page: `man run`, `man mnn`, `man rnm`, `man audit`, `man hop`.
 
 ## Contributing
 

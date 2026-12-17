@@ -1,0 +1,222 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2034
+
+# SPDX-FileCopyrightText: 2026 Farhan Kurnia Pratama
+#
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+# The library is found before anything else, in POSIX sh so that the bash check
+# in std/boot.sh still gets to report a wrong shell.
+STD_TOOL=hop
+_eu=$0
+while [ -L "$_eu" ]; do
+  _eu_link=$(readlink -- "$_eu")
+  case $_eu_link in
+    /*) _eu=$_eu_link ;;
+    *) _eu=$(dirname -- "$_eu")/$_eu_link ;;
+  esac
+done
+_eu=$(cd -P -- "$(dirname -- "$_eu")" && pwd)
+for _eu_lib in "$_eu/../lib" "$_eu/../share/easyutils/current/lib" "$_eu/../share/easyutils/lib" ""; do
+  [ -f "$_eu_lib/std/boot.sh" ] && break
+done
+if [ -z "$_eu_lib" ]; then
+  printf '%s: easyutils library not found\n' "$STD_TOOL" >&2
+  exit 1
+fi
+# shellcheck source=../lib/std/boot.sh
+. "$_eu_lib/std/boot.sh"
+std::core::import term log cli fs xdg self version toml config hop/model hop/menu hop/guide hop/init
+std::cli::refuse_root
+
+HOP_CONFIG=$(std::xdg::config_file hop)
+ACTION=menu
+STD_ACTION_DEFAULT=menu
+STD_DRY_RUN=0
+STD_COLOR_MODE=auto
+HOP_CURRENT=
+HOP_ARG=
+
+usage()
+{
+  cat << USAGE
+Usage: hop [OPTIONS] [--current SHELL]
+       hop keys
+       hop help [keys|menu|programs|guide]
+       hop check [SHELL]
+       hop init SHELL
+       hop switch tcsh
+
+Pick a shell from a menu and print its path, and set up the shells around it:
+key bindings, a guide and a startup check, all read from hop.toml.
+
+Commands:
+  (none)           show the shell menu on the terminal and print the chosen
+                   shell's path; exit 1 when cancelled
+  keys             list the key bindings in a box (q or esc closes it)
+  help [SECTION]   show the guide in a pager, or one section of it
+  check [SHELL]    report missing programs, as the shells do at startup
+  init SHELL       print the integration for SHELL: bash, zsh, fish, nushell,
+                   elvish, xonsh, pwsh or tcsh
+  switch tcsh      show the menu and print the tcsh line that switches to the
+                   chosen shell (used by the tcsh integration)
+
+Options:
+      --current SHELL  mark SHELL as the one you are in
+      --config FILE    read settings from FILE
+  -c, --gen-config     write a default configuration file
+      --color WHEN     auto, always or never
+      --no-color       same as --color never
+      --no-log         accepted for consistency; hop keeps no logs
+  -n, --dry-run        with --gen-config or --self-*, show what would happen
+      --self-update    update easyutils to the latest release
+      --self-uninstall remove easyutils (keeps configuration)
+      --self-purge     remove easyutils and its configuration
+  -V, --version        print the version
+  -h, --help           show this help
+
+Configuration: $HOP_CONFIG
+
+Exit status: 0 success, 1 failure or cancelled, 2 usage error, 78 configuration
+error, 130 interrupted by SIGINT, 143 terminated by SIGTERM.
+USAGE
+}
+
+_hop_parse_args()
+{
+  local -a args=()
+  local i=0 arg
+  std::cli::parse_bundled args "$@"
+  while ((i < ${#args[@]})); do
+    arg=${args[i]}
+    case $arg in
+      --current)
+        i=$((i + 1))
+        [[ -n ${args[i]-} ]] || std::cli::usage_die "--current needs a shell name"
+        HOP_CURRENT=${args[i]}
+        ;;
+      --current=*) HOP_CURRENT=${arg#*=} ;;
+      --config)
+        i=$((i + 1))
+        [[ -n ${args[i]-} ]] || std::cli::usage_die "--config needs a file"
+        HOP_CONFIG=${args[i]}
+        ;;
+      --color)
+        i=$((i + 1))
+        case ${args[i]-} in
+          auto | always | never) STD_COLOR_MODE=${args[i]} ;;
+          *) std::cli::usage_die "--color must be auto, always or never" ;;
+        esac
+        ;;
+      --no-color) STD_COLOR_MODE=never ;;
+      --no-log) ;;
+      -n | --dry-run) STD_DRY_RUN=1 ;;
+      -c | --gen-config) std::cli::set_action gen-config ;;
+      --self-update) std::cli::set_action self-update ;;
+      --self-uninstall) std::cli::set_action self-uninstall ;;
+      --self-purge) std::cli::set_action self-purge ;;
+      -V | --version)
+        std::version::print
+        exit 0
+        ;;
+      -h | --help)
+        usage
+        exit 0
+        ;;
+      -*) std::cli::usage_die "unknown option: $arg (see hop --help)" ;;
+      keys | help | check | init | switch)
+        std::cli::set_action "$arg"
+        i=$((i + 1))
+        if ((i < ${#args[@]})); then
+          HOP_ARG=${args[i]}
+          ((i + 1 == ${#args[@]})) || std::cli::usage_die "too many arguments (see hop --help)"
+        fi
+        ;;
+      *) std::cli::usage_die "unknown command: $arg (see hop --help)" ;;
+    esac
+    i=$((i + 1))
+  done
+}
+
+_hop_gen_config()
+{
+  std::config::write_default "$HOP_CONFIG" << 'CONFIG'
+schema = 1
+
+[hop.menu]
+# Shells offered in the menu, when installed. "nushell" runs nu.
+shells = ["bash", "fish", "nushell", "zsh", "elvish", "xonsh", "pwsh", "tcsh"]
+# The shell listed first and picked by enter; empty means the first above.
+default = ""
+# Seconds before the default is picked; 0 waits.
+timeout = 0
+tip = true
+# Open the menu when bash starts in a new terminal.
+bash_start = false
+
+# Keys: f1 to f12 or alt+a to alt+z. An empty key turns a binding off.
+[hop.keys]
+menu = "f5"
+keys = "f6"
+help = "f7"
+
+# Your own commands replace the four below as soon as you list one.
+[hop.commands.mnn]
+key = "f9"
+run = "mnn"
+
+[hop.commands.fzf]
+key = "f10"
+run = "fzf"
+
+[hop.commands.lazygit]
+key = "f11"
+run = "lazygit"
+
+[hop.commands.tmux]
+key = "f12"
+run = "tmux"
+
+[hop.check]
+# A command name, a path (~ allowed), or alternatives separated by |.
+required = ["mnn", "fzf", "lazygit", "hop"]
+optional = ["bash", "fish", "nu", "zsh", "elvish", "xonsh", "pwsh", "tcsh"]
+on_start = true
+
+[hop.guide]
+# A text file appended to `hop help`; lines starting with "# " are headings.
+file = ""
+CONFIG
+}
+
+main()
+{
+  _hop_parse_args "$@"
+  case $ACTION in
+    gen-config)
+      _hop_gen_config
+      return 0
+      ;;
+    self-update | self-uninstall | self-purge)
+      std::self::run "${ACTION#self-}"
+      ;;
+  esac
+  hop::model::load "$HOP_CONFIG"
+  std::term::init_color
+  case $ACTION in
+    menu) hop::menu::run "$HOP_CURRENT" ;;
+    keys) hop::guide::keys ;;
+    help) hop::guide::help "$HOP_ARG" ;;
+    check) hop::guide::check "$HOP_ARG" ;;
+    init)
+      [[ -n $HOP_ARG ]] || std::cli::usage_die "init needs a shell (see hop --help)"
+      hop::init::print "$HOP_ARG"
+      ;;
+    switch)
+      [[ -n $HOP_ARG ]] || std::cli::usage_die "switch needs a shell (see hop --help)"
+      hop::init::switch "$HOP_ARG"
+      ;;
+  esac
+}
+
+main "$@"
