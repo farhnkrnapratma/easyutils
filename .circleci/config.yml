@@ -168,10 +168,19 @@ jobs:
               (cd dist && sha512sum -c --ignore-missing ../signed/SHA512SUMS)'
       - run:
           name: Upload install.sh and latest to sh.fkp.my.id
+          # A bucket-scoped R2 token only works on the S3 API: its key id is the
+          # token id and its secret the SHA-256 of the token.
           command: |
-            nix shell --inputs-from . nixpkgs#nodejs_24 nixpkgs#curl -c bash -c '
+            nix shell --inputs-from . nixpkgs#curl nixpkgs#jq -c bash -c '
               set -euo pipefail
-              put() { npx -y cf@1.1.0 r2 objects put "easyutils/$1" --bucket-name easyutils-sh --file "$2" --content-type "$3" -q; }
+              key=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+                "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/tokens/verify" | jq -r .result.id)
+              secret=$(printf "%s" "$CLOUDFLARE_API_TOKEN" | sha256sum | cut -d" " -f1)
+              put() {
+                curl -fsS --aws-sigv4 aws:amz:auto:s3 --user "$key:$secret" -X PUT \
+                  -H "Content-Type: $3" -H "Cache-Control: public, max-age=300" --data-binary "@$2" \
+                  "https://$CLOUDFLARE_ACCOUNT_ID.r2.cloudflarestorage.com/easyutils-sh/easyutils/$1" > /dev/null
+              }
               put install.sh dist/install.sh "text/x-shellscript; charset=utf-8"
               case $CIRCLE_TAG in
                 *-rc.*) echo "release candidate: latest is not moved" ;;
