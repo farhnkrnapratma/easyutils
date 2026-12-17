@@ -21,7 +21,7 @@ hop()
 }
 
 out=$(hop -V)
-assert_eq "hop (easyutils) 1.0.0" "$out" "-V prints the suite version"
+assert_eq "hop (easyutils) $EU_VERSION" "$out" "-V prints the suite version"
 hop --help > /dev/null
 assert_eq 0 "$?" "--help succeeds"
 hop bogus > /dev/null 2>&1

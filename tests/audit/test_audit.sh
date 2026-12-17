@@ -48,6 +48,6 @@ bash "$AUDIT" > /dev/null 2>&1
 assert_eq 2 "$?" "a missing directory is a usage error"
 HOME=$tree bash "$AUDIT" "$tree" > /dev/null 2>&1
 assert_eq 1 "$?" "the home directory is refused"
-assert_eq "audit (easyutils) 1.0.0" "$(bash "$AUDIT" -V)" "--version prints the suite version"
+assert_eq "audit (easyutils) $EU_VERSION" "$(bash "$AUDIT" -V)" "--version prints the suite version"
 
 test_finish

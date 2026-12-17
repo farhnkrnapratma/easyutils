@@ -89,7 +89,7 @@ assert_false "dry run creates no state directory" test -e "$XDG_STATE_HOME/easyu
 
 run_mnn -V
 assert_eq 0 "$?" "--version succeeds"
-assert_eq "mnn (easyutils) 1.0.0" "$(cat "$WORK/out")" "--version prints the suite version"
+assert_eq "mnn (easyutils) $EU_VERSION" "$(cat "$WORK/out")" "--version prints the suite version"
 
 run_mnn --disable-log uv bun
 assert_eq 0 "$?" "real run with logging disabled succeeds"

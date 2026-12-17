@@ -61,10 +61,10 @@ sums()
   done)
 }
 
-# Release v1.0.0 straight from the tree, and a v1.0.1 / broken v1.0.2 derived from it.
-mkdir -p "$WORK/www/v1.0.0"
-"$ROOT/scripts/dist.sh" "$WORK/www/v1.0.0" > /dev/null || exit 1
-sign "$WORK/www/v1.0.0"
+# Release the tree version straight from the tree, and a v1.0.1 / broken v1.0.2 derived from it.
+mkdir -p "$WORK/www/v$EU_VERSION"
+"$ROOT/scripts/dist.sh" "$WORK/www/v$EU_VERSION" > /dev/null || exit 1
+sign "$WORK/www/v$EU_VERSION"
 
 derive()
 {
@@ -82,10 +82,10 @@ derive()
   sums "$dir"
   sign "$dir"
 }
-derive 1.0.0 1.0.1
-derive 1.0.0 1.0.2 broken
+derive "$EU_VERSION" 1.0.1
+derive "$EU_VERSION" 1.0.2 broken
 
-printf 'v1.0.0\n' > "$WORK/www/latest"
+printf 'v%s\n' "$EU_VERSION" > "$WORK/www/latest"
 (cd -- "$WORK/www" && exec python3 -u -m http.server 0 --bind 127.0.0.1 > "$WORK/server.log" 2>&1) &
 SERVER=$!
 for _ in $(seq 50); do
@@ -103,7 +103,7 @@ mkdir -p "$HOME"
 export EASYUTILS_TEST_URL=http://127.0.0.1:$PORT EASYUTILS_TEST_KEY=$WORK/release.asc EASYUTILS_TEST_FINGERPRINT=$FPR
 PREFIX="$WORK/pre fix"
 BASE=$PREFIX/share/easyutils
-INSTALLER=$WORK/www/v1.0.0/install.sh
+INSTALLER=$WORK/www/v$EU_VERSION/install.sh
 
 inst()
 {
@@ -112,7 +112,7 @@ inst()
 
 inst --only run,rnm
 assert_eq 0 "$?" "install --only succeeds"
-assert_eq "run (easyutils) 1.0.0" "$("$PREFIX/bin/run" -V 2> /dev/null)" "installed run reports 1.0.0"
+assert_eq "run (easyutils) $EU_VERSION" "$("$PREFIX/bin/run" -V 2> /dev/null)" "installed run reports the tree version"
 assert_true "rnm is linked" test -L "$PREFIX/bin/rnm"
 assert_false "mnn is not linked" test -e "$PREFIX/bin/mnn"
 assert_true "run's man page is linked" test -L "$PREFIX/share/man/man1/run.1"
@@ -128,12 +128,12 @@ inst update
 assert_eq 0 "$?" "update succeeds"
 assert_eq "run (easyutils) 1.0.1" "$("$PREFIX/bin/run" -V 2> /dev/null)" "update installs 1.0.1"
 assert_eq "run rnm" "$(cat "$BASE/TOOLS")" "update keeps the selection"
-assert_true "the previous version is kept" test -d "$BASE/versions/1.0.0"
+assert_true "the previous version is kept" test -d "$BASE/versions/$EU_VERSION"
 
 inst update
 assert_contains "already the latest" "$(cat "$WORK/out")" "update is a no-op on the latest"
 
-printf 'v1.0.0\n' > "$WORK/www/latest"
+printf 'v%s\n' "$EU_VERSION" > "$WORK/www/latest"
 inst update
 assert_eq 1 "$?" "update refuses a latest that is older than the installed version"
 assert_contains "older than the installed" "$(cat "$WORK/out")" "the downgrade refusal is explained"

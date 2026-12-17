@@ -78,7 +78,7 @@ mkdir -p "$XDG_CONFIG_HOME/easyutils"
 printf '// broken\n' > "$XDG_CONFIG_HOME/easyutils/run.toml"
 bash "$RUN" --version > "$WORK/o" 2>&1
 assert_eq 0 "$?" "--version works despite a broken global config"
-assert_eq "run (easyutils) 1.0.0" "$(cat "$WORK/o")" "--version prints the suite version"
+assert_eq "run (easyutils) $EU_VERSION" "$(cat "$WORK/o")" "--version prints the suite version"
 rm -f -- "$XDG_CONFIG_HOME/easyutils/run.toml"
 
 mkdir -p "$XDG_STATE_HOME/easyutils/run"
