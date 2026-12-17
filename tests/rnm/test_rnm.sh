@@ -91,8 +91,10 @@ fi
 
 build_tree
 bash "$RNM" "$T" > /dev/null 2>&1
+# The intruder exists before the original is removed, so it cannot reuse its inode.
+printf 'intruder' > "$T/intruder.tmp"
 rm -f -- "$T/a-b-1.txt"
-printf 'intruder' > "$T/a-b-1.txt"
+mv -- "$T/intruder.tmp" "$T/a-b-1.txt"
 bash "$RNM" --rollback > "$WORK/conf.out" 2>&1
 assert_eq 1 "$?" "rollback refuses when a planned name holds a different file"
 assert_contains "identity changed" "$(cat "$WORK/conf.out")" "conflict is explained"
