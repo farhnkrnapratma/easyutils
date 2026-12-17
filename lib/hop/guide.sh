@@ -109,7 +109,8 @@ hop::guide::keys_box()
 hop::guide::keys()
 {
   local _B _N _D _R _G _Y _Z key seq lines
-  if ! {
+  # Only an interactive call waits for a key; captured output gets the box.
+  if [[ ! -t 1 ]] || ! {
     exec 3<> /dev/tty
   } 2> /dev/null; then
     _hop_guide_colors 1

@@ -214,8 +214,10 @@ assert_false "uninstall removes the install directory" test -e "$BASE"
 assert_true "uninstall keeps the configuration" test -f "$XDG_CONFIG_HOME/easyutils/run.toml"
 
 inst --only run --version v1.0.1
-inst purge
-assert_eq 1 "$?" "purge without a terminal needs -y"
+if setsid --help 2>&1 | grep -q -- --wait; then
+  setsid -w "$BASH" "$INSTALLER" purge --prefix "$PREFIX" < /dev/null > "$WORK/out" 2>&1
+  assert_eq 1 "$?" "purge without a terminal needs -y"
+fi
 inst purge -y
 assert_eq 0 "$?" "purge -y succeeds"
 assert_false "purge removes the configuration" test -e "$XDG_CONFIG_HOME/easyutils"
