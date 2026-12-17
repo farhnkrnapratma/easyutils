@@ -69,7 +69,7 @@ TOML
 cp "$WORK/cfg/easyutils/mnn.toml" "$WORK/valid.toml"
 run()
 {
-  bash "$MNN" "$@" > "$WORK/out" 2>&1
+  bash "$MNN" "$@" < /dev/null > "$WORK/out" 2>&1
 }
 
 run schedule render --backend cron

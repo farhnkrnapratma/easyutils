@@ -21,7 +21,7 @@ shim()
 
 run_mnn()
 {
-  bash "$MNN" "$@" > "$WORK/out" 2>&1
+  bash "$MNN" "$@" < /dev/null > "$WORK/out" 2>&1
 }
 
 run_mnn_tty()

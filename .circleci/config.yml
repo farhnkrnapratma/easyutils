@@ -3,12 +3,21 @@ version: 2.1
 executors:
   nix:
     docker:
-      - image: nixos/nix:2.36.0
+      - image: cimg/base:current
     resource_class: medium
     environment:
-      NIX_CONFIG: "experimental-features = nix-command flakes"
+      NIX_CONFIG: "experimental-features = nix-command flakes\nsandbox = false"
 
 commands:
+  setup-nix:
+    steps:
+      - run:
+          name: Install Nix
+          command: |
+            curl -fsSL -o "$HOME/nix-install" https://releases.nixos.org/nix/nix-2.36.0/install
+            echo "8388dfd4d3c3a0c2dc79f764d453eafcc244255f47c93c1958f4775af22f0353  $HOME/nix-install" | sha256sum -c -
+            sh "$HOME/nix-install" --no-daemon --no-channel-add
+            echo 'export PATH="$HOME/.nix-profile/bin:$PATH"' >> "$BASH_ENV"
   setup-bun:
     steps:
       - run:
@@ -44,6 +53,7 @@ jobs:
     executor: nix
     steps:
       - checkout
+      - setup-nix
       - run:
           name: nix flake check (formatting, shellcheck, man pages, package, tests)
           command: nix flake check -L
@@ -88,9 +98,12 @@ jobs:
       - image: cimg/base:current
     resource_class: small
     steps:
-      - checkout
       - setup-trufflehog
-      - run: trufflehog git file://. --results=verified --fail --no-update
+      - run:
+          name: Scan history
+          command: |
+            git clone --quiet "https://github.com/farhnkrnapratma/easyutils.git" "$HOME/scan"
+            trufflehog git "file://$HOME/scan" --results=verified --fail --no-update
 
   commitlint:
     docker:
@@ -110,6 +123,7 @@ jobs:
     executor: nix
     steps:
       - checkout
+      - setup-nix
       - run:
           name: Check the tag matches the version
           command: |
@@ -126,6 +140,44 @@ jobs:
             case $CIRCLE_TAG in *-rc.*) prerelease=--prerelease ;; esac
             nix develop -c gh release create "$CIRCLE_TAG" --repo farhnkrnapratma/easyutils \
               --draft --verify-tag $prerelease --title "$CIRCLE_TAG" --notes-file notes.md dist/*
+      - persist_to_workspace:
+          root: .
+          paths: [dist]
+
+  publish-installer:
+    executor: nix
+    steps:
+      - checkout
+      - setup-nix
+      - attach_workspace:
+          at: .
+      - run:
+          name: Verify the published signatures
+          command: |
+            nix develop -c bash -c '
+              set -euo pipefail
+              test "$(gh release view "$CIRCLE_TAG" --repo farhnkrnapratma/easyutils --json isDraft -q .isDraft)" = false
+              gh release download "$CIRCLE_TAG" --repo farhnkrnapratma/easyutils -D signed -p "*.asc" -p "*SUMS"
+              export GNUPGHOME=$(mktemp -d)
+              gpg --batch --import KEYS
+              for sums in SHA512SUMS B2SUMS SHA256SUMS; do
+                cmp -s "signed/$sums" "dist/$sums"
+                gpg --batch --status-fd 1 --verify "signed/$sums.asc" "signed/$sums" \
+                  | grep -q "VALIDSIG .* 440D2C6DF110AF257A97C26507723A92A04788B3$"
+              done
+              (cd dist && sha512sum -c --ignore-missing ../signed/SHA512SUMS)'
+      - run:
+          name: Upload install.sh and latest to sh.fkp.my.id
+          command: |
+            nix shell --inputs-from . nixpkgs#nodejs_24 nixpkgs#curl -c bash -c '
+              set -euo pipefail
+              put() { npx -y cf@1.1.0 r2 objects put "easyutils/$1" --bucket-name easyutils-sh --file "$2" --content-type "$3" -q; }
+              put install.sh dist/install.sh "text/x-shellscript; charset=utf-8"
+              case $CIRCLE_TAG in
+                *-rc.*) echo "release candidate: latest is not moved" ;;
+                *) printf "%s\n" "$CIRCLE_TAG" > latest && put latest latest "text/plain; charset=utf-8" ;;
+              esac
+              curl -fsSL "https://sh.fkp.my.id/easyutils/install.sh?ci=$CIRCLE_BUILD_NUM" | cmp -s - dist/install.sh'
 
 workflows:
   ci:
@@ -143,8 +195,16 @@ workflows:
     jobs:
       - release-build:
           context: easyutils-release
-          filters:
+          filters: &tags
             tags:
               only: /^v.*/
             branches:
               ignore: /.*/
+      - hold-publish:
+          type: approval
+          requires: [release-build]
+          filters: *tags
+      - publish-installer:
+          context: [easyutils-release, easyutils-r2]
+          requires: [hold-publish]
+          filters: *tags

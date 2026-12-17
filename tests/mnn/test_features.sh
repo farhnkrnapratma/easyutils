@@ -33,7 +33,7 @@ TOML
 
 run()
 {
-  bash "$MNN" "$@" > "$WORK/out" 2>&1
+  bash "$MNN" "$@" < /dev/null > "$WORK/out" 2>&1
 }
 
 run --disable-log mytool

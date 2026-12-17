@@ -6,15 +6,13 @@
 
 # Signs and publishes the draft GitHub release CI built for a tag. It rebuilds the
 # archive from the tag, refuses to sign when it differs from CI's, signs the checksum
-# files with the release key (gpg asks through pinentry), publishes the release, then
-# uploads install.sh (and latest, for a stable release) to sh.fkp.my.id with the local
-# wrangler login, so no storage credential lives in CI.
+# files with the release key (gpg asks through pinentry) and publishes the release; the
+# approved hold-publish job in CircleCI then uploads install.sh and latest to sh.fkp.my.id.
 
 set -Eeuo pipefail
 
 readonly KEY=440D2C6DF110AF257A97C26507723A92A04788B3
 readonly REPO=farhnkrnapratma/easyutils
-readonly BUCKET=easyutils-sh
 
 die()
 {
@@ -25,7 +23,7 @@ die()
 tag=${1-}
 [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] || die "usage: release.sh vX.Y.Z[-rc.N]"
 version=${tag#v}
-for cmd in gh gpg git nix bunx; do
+for cmd in gh gpg git nix; do
   command -v "$cmd" > /dev/null 2>&1 || die "$cmd is required (nix develop provides it)"
 done
 
@@ -60,17 +58,4 @@ else
   gh release edit "$tag" -R "$REPO" --draft=false --latest
 fi
 
-put()
-{
-  bunx wrangler@4 r2 object put "$BUCKET/easyutils/$1" --remote --file "$2" \
-    --content-type "$3" --cache-control "public, max-age=300"
-}
-cmp -s -- "$work/local/install.sh" "$work/tree/install.sh" || die "install.sh differs from the tag"
-put install.sh "$work/local/install.sh" "text/x-shellscript; charset=utf-8"
-if [[ $version != *-rc.* ]]; then
-  printf '%s\n' "$tag" > "$work/latest"
-  put latest "$work/latest" "text/plain; charset=utf-8"
-fi
-curl -fsSL https://sh.fkp.my.id/easyutils/install.sh | cmp -s - "$work/local/install.sh" \
-  || printf 'release: warning: sh.fkp.my.id does not serve the new install.sh yet (cache)\n' >&2
-printf 'release: %s is published and sh.fkp.my.id is updated\n' "$tag"
+printf 'release: %s is published; approve the hold-publish job in CircleCI to update sh.fkp.my.id\n' "$tag"

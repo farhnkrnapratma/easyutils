@@ -28,7 +28,7 @@ Rules:
 
 ## Commands
 
-Use `run` with the repo's `run.toml` (or the commands it wraps): `run check` (lint, format check, man pages, all tests), `run test`, `run e2e`, `run fmt`, `run dist`, `run release vX.Y.Z` (local signing, see CONTRIBUTING.md). `nix flake check` runs formatting, the package build and the tests in the sandbox.
+Use `run` with the repo's `run.toml` (or the commands it wraps): `run check` (lint, format check, man pages, all tests), `run test`, `run test.e2e`, `run fmt`, `run dist`, `run release vX.Y.Z` (local signing, see CONTRIBUTING.md). `nix flake check` runs formatting, the package build and the tests in the sandbox.
 
 ## graphify
 
