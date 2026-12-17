@@ -113,6 +113,9 @@ out=$(hop help guide)
 assert_contains "My notes" "$out" "the guide file is shown"
 assert_false "headings lose their marker" grep -q '^# My notes' <<< "$out"
 assert_false "escape sequences in the guide are not passed through" grep -q $'\e' <<< "$out"
+cp -- "$WORK/guide.txt" "$XDG_CONFIG_HOME/easyutils/notes.txt"
+printf '[hop.guide]\nfile = "notes.txt"\n' > "$CFG"
+assert_contains "My notes" "$(hop help guide)" "a relative guide path is read next to hop.toml"
 out=$(hop help)
 for want in "Key bindings" "Shell menu" "Programs" "My notes"; do
   assert_contains "$want" "$out" "help shows $want"

@@ -204,6 +204,8 @@ _hop_guide_section_guide()
   [[ -n $file ]] || return 0
   case $file in
     '~'/*) file=$HOME/${file#\~/} ;;
+    /*) ;;
+    *) file=${HOP_CONFIG%/*}/$file ;;
   esac
   if [[ ! -f $file || ! -r $file ]]; then
     printf '\n  %sguide file not found: %s%s\n' "$_D" "$file" "$_N"

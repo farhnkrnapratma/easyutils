@@ -184,7 +184,8 @@ optional = ["bash", "fish", "nu", "zsh", "elvish", "xonsh", "pwsh", "tcsh"]
 on_start = true
 
 [hop.guide]
-# A text file appended to `hop help`; lines starting with "# " are headings.
+# A text file appended to `hop help`, relative to this file unless absolute;
+# lines starting with "# " are headings.
 file = ""
 CONFIG
 }
