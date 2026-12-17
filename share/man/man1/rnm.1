@@ -1,4 +1,4 @@
-.TH RNM 1 "2026-11-12" "rnm 2.0.0" "User Commands"
+.TH RNM 1 "2026-12-12" "easyutils 1.0.0" "User Commands"
 .SH NAME
 rnm \- rename files and directories to one case style, with rollback
 .SH SYNOPSIS
@@ -62,8 +62,15 @@ Use this only after checking that file.
 .B \-\-history
 List recorded runs, with the number of steps and the result of each.
 .TP
-.B \-\-disable\-log
+.BR \-\-no\-log ", " \-\-disable\-log
 Do not write log files. The journal is still written, because rollback needs it.
+.TP
+.BI \-\-color " WHEN"
+.BR auto ", " always " or " never .
+.TP
+.B \-\-no\-color
+Same as
+.BR "\-\-color never" .
 .TP
 .BI \-\-config " FILE"
 Read settings from
@@ -72,12 +79,14 @@ Read settings from
 .BR \-c ", " \-\-gen\-config
 Write a default configuration file. An existing file is never overwritten.
 .TP
-.BR \-i ", " \-\-install ", " \-r ", " \-\-reinstall ", " \-u ", " \-\-update
-Install, reinstall or update the installed copy, as for
-.BR mnn (1).
+.B \-\-self\-update
+Update easyutils to the latest release through its installer.
 .TP
-.BR \-x ", " \-\-uninstall ", " \-p ", " \-\-purge
-Remove the installed copy, or also remove the configuration and journals.
+.B \-\-self\-uninstall
+Remove easyutils. Configuration and journals are kept.
+.TP
+.B \-\-self\-purge
+Remove easyutils together with its configuration, journals and logs.
 .TP
 .BR \-V ", " \-h
 Print the version or this help.
@@ -107,9 +116,9 @@ for example
 .IR a\-b\-1.txt .
 .SH CONFIGURATION
 Settings are read from
-.I ~/.config/rnm/config.toml
+.I ~/.config/easyutils/rnm.toml
 (or
-.BR XDG_CONFIG_HOME/rnm/config.toml ).
+.BR XDG_CONFIG_HOME/easyutils/rnm.toml ).
 The file is TOML 1.1 with snake_case keys.
 .PP
 .nf
@@ -137,10 +146,10 @@ overrides
 is the number of journals kept; older journals are removed after a successful run.
 .SH FILES
 .TP
-.I ~/.local/state/rnm/journal/
+.I ~/.local/state/easyutils/rnm/journal/
 Run journals, one file per run, readable only by you.
 .TP
-.I ~/.local/state/rnm/rnm.lock
+.I ~/.local/state/easyutils/rnm/rnm.lock
 Lock held while a run or rollback is active.
 .SH EXIT STATUS
 .TP

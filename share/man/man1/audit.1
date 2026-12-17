@@ -1,0 +1,53 @@
+.TH AUDIT 1 "2026-12-12" "easyutils 1.0.0" "User Commands"
+.SH NAME
+audit \- harden file permissions in a directory tree
+.SH SYNOPSIS
+.B audit
+.RI [ OPTIONS ] " DIRECTORY"
+.SH DESCRIPTION
+.B audit
+reads
+.I DIRECTORY
+once and sets mode 700 on directories and
+.I *.sh
+scripts, 600 on other files and 644 on public keys
+.RI ( *.pub ", " public.asc ", " public\-key.asc ).
+It reports every
+.I .env*
+file it finds, because those usually hold secrets that should be encrypted.
+Symbolic links are never followed or changed. It refuses
+.I /
+and your home directory, and it never runs as root.
+.SH OPTIONS
+.TP
+.BR \-a ", " \-\-audit\-only
+Report the problems and change nothing.
+.TP
+.BR \-n ", " \-\-dry\-run
+Same as
+.BR \-\-audit\-only .
+.TP
+.B \-\-no\-color
+Disable colored output.
+.TP
+.BR \-V ", " \-\-version
+Print the version.
+.TP
+.BR \-h ", " \-\-help
+Show help.
+.SH EXIT STATUS
+.TP
+.B 0
+Success, including when problems were only reported.
+.TP
+.B 1
+A mode could not be changed, or the directory is refused.
+.TP
+.B 2
+Usage error.
+.TP
+.B 130
+Interrupted by SIGINT.
+.SH SEE ALSO
+.BR easyutils (1),
+.BR chmod (1)

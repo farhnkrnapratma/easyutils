@@ -4,8 +4,9 @@ set -Eeuo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 LC_ALL=C
 export LC_ALL
-# shellcheck source=../../lib/toml.sh
-source -- "$ROOT/lib/toml.sh"
+# shellcheck source=../../lib/std/core.sh
+source -- "$ROOT/lib/std/core.sh"
+std::core::import toml
 
 hexenc()
 {
@@ -48,7 +49,7 @@ dump_file()
   local file=$1 first=1 p t norm v
   local -a paths segs
   printf '{"file":"%s",' "$(basename -- "$file")"
-  if toml_load "$file"; then
+  if std::toml::load "$file"; then
     printf '"ok":true,"records":['
     mapfile -t paths < <(printf '%s\n' "${!TOML_TYPE[@]}" | LC_ALL=C sort)
     for p in "${paths[@]}"; do

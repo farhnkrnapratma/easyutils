@@ -8,7 +8,7 @@ MNN=$ROOT/bin/mnn
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/mnnfeat.XXXXXX")
 trap 'rm -rf -- "$WORK"' EXIT
 export HOME=$WORK/home XDG_CONFIG_HOME=$WORK/cfg XDG_DATA_HOME=$WORK/data XDG_STATE_HOME=$WORK/state
-mkdir -p -- "$HOME" "$WORK/bin" "$WORK/cfg/mnn"
+mkdir -p -- "$HOME" "$WORK/bin" "$WORK/cfg/easyutils"
 export PATH=$WORK/bin:$PATH
 export NOTIFY_BACKEND=none
 
@@ -22,7 +22,7 @@ shim()
 shim mytool "echo \"mytool \$*\" >> \"$WORK/calls.log\""
 shim npm "if [ \"\$1\" = outdated ]; then echo 'pkg-a 1.0 2.0'; echo 'pkg-b 1.0 2.0'; exit 1; fi; echo \"npm \$*\" >> \"$WORK/calls.log\""
 
-cat > "$WORK/cfg/mnn/config.toml" << TOML
+cat > "$WORK/cfg/easyutils/mnn.toml" << TOML
 schema = 1
 
 [[mnn.custom]]
@@ -33,7 +33,7 @@ TOML
 
 run()
 {
-  bash "$MNN" "$@" > "$WORK/out" 2>&1
+  bash "$MNN" "$@" < /dev/null > "$WORK/out" 2>&1
 }
 
 run --disable-log mytool
@@ -43,16 +43,16 @@ assert_eq "mytool self-update" "$(cat "$WORK/calls.log")" "custom command is run
 run -n mytool
 assert_contains "[dry-run] mytool: Running custom command mytool" "$(cat "$WORK/out")" "custom target dry run shows its command"
 
-printf '[[mnn.custom]]\nname = "npm"\ndetect = "mytool"\ncommand = ["mytool"]\n' > "$WORK/cfg/mnn/config.toml"
+printf '[[mnn.custom]]\nname = "npm"\ndetect = "mytool"\ncommand = ["mytool"]\n' > "$WORK/cfg/easyutils/mnn.toml"
 run -n --list-targets
 assert_eq 1 "$?" "custom name colliding with a built-in target is rejected"
 assert_contains "collides with a built-in" "$(cat "$WORK/out")" "collision is explained"
 
-printf '[[mnn.custom]]\nname = "x"\n' > "$WORK/cfg/mnn/config.toml"
+printf '[[mnn.custom]]\nname = "x"\n' > "$WORK/cfg/easyutils/mnn.toml"
 run --list-targets
 assert_eq 1 "$?" "custom target without a command is rejected"
 
-printf 'schema = 1\n' > "$WORK/cfg/mnn/config.toml"
+printf 'schema = 1\n' > "$WORK/cfg/easyutils/mnn.toml"
 rm -f -- "$WORK/calls.log"
 run -n npm
 assert_contains "simulation reports 2 line(s)" "$(cat "$WORK/out")" "dry run runs the read-only simulation"
@@ -100,8 +100,8 @@ else
   assert_true "parallel mode starts uv while npm and pnpm run" false
 fi
 
-mkdir -p "$WORK/loopcfg/mnn"
-printf 'schema = 1\n[[job]]\nname = "hourly"\nkind = "mnn"\ntargets = ["npm"]\ndates = "hourly"\n' > "$WORK/loopcfg/mnn/config.toml"
+mkdir -p "$WORK/loopcfg/easyutils"
+printf 'schema = 1\n[[job]]\nname = "hourly"\nkind = "mnn"\ntargets = ["npm"]\ndates = "hourly"\n' > "$WORK/loopcfg/easyutils/mnn.toml"
 cat > "$WORK/bin/sleep" << SH
 #!/bin/sh
 echo "\$1" >> "$WORK/sleep.log"
@@ -118,16 +118,9 @@ assert_true "first wait is at most one hour" test "$delay" -ge 1 -a "$delay" -le
 assert_true "the job ran once between waits" grep -q "npm start" "$WORK/timing.log"
 assert_true "second wait is also bounded" test "$(sed -n 2p "$WORK/sleep.log")" -ge 1 -a "$(sed -n 2p "$WORK/sleep.log")" -le 3600
 
-run -n --install
-assert_eq 0 "$?" "install dry run succeeds"
-assert_false "install dry run writes no binary" test -e "$HOME/.local/bin/mnn"
-bash "$MNN" --install > "$WORK/install.out" 2>&1
-assert_eq 0 "$?" "install succeeds"
-assert_true "installed binary is executable" test -x "$HOME/.local/bin/mnn"
-assert_true "installed library includes mnn-jobs" test -f "$XDG_DATA_HOME/archive-tools/lib/mnn-jobs.sh"
-assert_true "installed copy runs and lists targets" "$HOME/.local/bin/mnn" --list-targets
-bash "$MNN" --uninstall > /dev/null 2>&1
-assert_false "uninstall removes the binary" test -e "$HOME/.local/bin/mnn"
+bash "$MNN" --self-update > "$WORK/self.out" 2>&1
+assert_eq 1 "$?" "--self-update is refused in a checkout"
+assert_contains "install.sh" "$(cat "$WORK/self.out")" "the refusal explains why"
 assert_false "uninstall removes the library" test -e "$XDG_DATA_HOME/archive-tools/lib"
 
 printf '#!/bin/sh\necho "uv start" >> "%s/stop.log"\nsleep 3\necho "uv end" >> "%s/stop.log"\n' "$WORK" "$WORK" > "$WORK/bin/uv"

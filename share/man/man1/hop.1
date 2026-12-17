@@ -1,0 +1,283 @@
+.TH HOP 1 "2026-12-17" "easyutils 1.0.0" "User Commands"
+.SH NAME
+hop \- pick a shell from a menu and set up the shells around it
+.SH SYNOPSIS
+.B hop
+.RI [ OPTIONS ]
+.RB [ \-\-current
+.IR SHELL ]
+.br
+.B hop keys
+.br
+.B hop help
+.RI [ SECTION ]
+.br
+.B hop check
+.RI [ SHELL ]
+.br
+.B hop init
+.I SHELL
+.br
+.B hop switch tcsh
+.SH DESCRIPTION
+With no command,
+.B hop
+draws a menu of the installed shells on the terminal and prints the path of
+the one you pick on standard output. The default shell is listed first, then
+the others A\-Z. Press the underlined first letter of a shell to pick it at
+once, move with the arrow keys and pick with
+.BR enter ,
+or press
+.B esc
+to cancel. The menu is drawn on
+.IR /dev/tty ,
+so standard output carries only the path.
+.PP
+.B hop init
+prints the integration for a shell. It defines
+.BR switch\-shell ,
+which opens the menu and replaces the shell with the one you pick, binds the
+keys from
+.IR hop.toml ,
+and runs
+.B hop check
+at startup. Load it from each shell's configuration:
+.TP
+.B bash, zsh
+.B eval """$(hop init bash)"""
+(or
+.BR zsh )
+.TP
+.B fish
+.B hop init fish | source
+.TP
+.B nushell
+in
+.IR env.nu :
+.B hop init nushell | save \-f ($nu.default\-config\-dir | path join hop.nu)
+and in
+.IR config.nu :
+.B source ($nu.default\-config\-dir | path join hop.nu)
+.TP
+.B elvish
+.B eval (hop init elvish | slurp)
+.TP
+.B xonsh
+.B execx($(hop init xonsh))
+.TP
+.B pwsh
+.B hop init pwsh | Out\-String | Invoke\-Expression
+.TP
+.B tcsh
+.B eval """`hop init tcsh`"""
+.PP
+Load it after the line that sets vi mode, so the keys land in the vi keymaps
+too. When it switches shells,
+.B hop
+sets
+.B HOP_SKIP=1
+for the new shell, so bash does not open the menu again.
+.SH COMMANDS
+.TP
+.B keys
+List the key bindings in a box;
+.B q
+or
+.B esc
+closes it.
+.TP
+.BI help " " \fR[\fISECTION\fR]
+Show the guide in
+.BR less ,
+or one section:
+.BR keys ,
+.BR menu ,
+.BR programs " or"
+.BR guide .
+.TP
+.BI check " " \fR[\fISHELL\fR]
+Report the required (red) and optional (yellow) programs that are missing, on
+standard error, tagged with
+.IR SHELL .
+Prints nothing when
+.B HOP_QUIET
+or
+.B BASHRC_QUIET
+is set to anything but 0.
+.TP
+.BI init " SHELL"
+Print the integration for
+.IR SHELL :
+.BR bash ", " zsh ", " fish ", " nushell ", " elvish ", " xonsh ", " pwsh " or " tcsh .
+.TP
+.B switch tcsh
+Show the menu and print the tcsh line that switches to the chosen shell. The
+tcsh integration evaluates it, since a tcsh alias cannot branch.
+.SH OPTIONS
+.TP
+.BI \-\-current " SHELL"
+Mark
+.I SHELL
+as the one you are in.
+.TP
+.BI \-\-config " FILE"
+Read settings from
+.I FILE
+instead of
+.IR $XDG_CONFIG_HOME/easyutils/hop.toml .
+.TP
+.BR \-c ", " \-\-gen\-config
+Write a default configuration file.
+.TP
+.BI \-\-color " WHEN"
+.BR auto ", " always " or " never .
+.TP
+.B \-\-no\-color
+Same as
+.BR "\-\-color never" .
+.TP
+.B \-\-no\-log
+Accepted for consistency;
+.B hop
+keeps no logs.
+.TP
+.BR \-n ", " \-\-dry\-run
+With
+.B \-\-gen\-config
+or
+.BR \-\-self\-* ,
+show what would happen.
+.TP
+.B \-\-self\-update
+Update easyutils to the latest release.
+.TP
+.B \-\-self\-uninstall
+Remove easyutils and keep its configuration.
+.TP
+.B \-\-self\-purge
+Remove easyutils and its configuration.
+.TP
+.BR \-V ", " \-\-version
+Print the version.
+.TP
+.BR \-h ", " \-\-help
+Show help.
+.SH CONFIGURATION
+.I $XDG_CONFIG_HOME/easyutils/hop.toml
+(write one with
+.BR "hop \-\-gen\-config" ):
+.TP
+.B [hop.menu]
+.B shells
+(the shells offered when installed;
+.B nushell
+runs
+.BR nu ),
+.B default
+(listed first and picked by enter; empty means the first one),
+.B timeout
+(seconds before the default is picked; 0 waits),
+.B tip
+(a random tip above the menu) and
+.B bash_start
+(open the menu when bash starts in a new terminal, unless it was started from
+another shell or
+.B SHELL_PICKER_DISABLE=1
+is set).
+.TP
+.B [hop.keys]
+.BR menu ", " keys " and " help :
+the keys for
+.BR switch\-shell ,
+.B hop keys
+and
+.BR "hop help" .
+A key is
+.BR f1 " to " f12
+or
+.BR alt+a " to " alt+z ;
+an empty key turns the binding off. The defaults are F5, F6 and F7.
+.TP
+.BI [hop.commands. NAME ]
+.B key
+and
+.B run
+(the command line to run, default
+.IR NAME ),
+and optionally
+.B about
+(the label in
+.BR "hop keys" ).
+Without any, F9 runs mnn, F10 fzf, F11 lazygit and F12 tmux; listing one of
+your own replaces all four.
+.TP
+.B [hop.check]
+.B required
+and
+.B optional
+programs, and
+.B on_start
+(run the check when a shell starts). An entry is a command, a path
+.RB ( ~
+allowed) or alternatives separated by
+.BR | .
+.BI [hop.check.shells. SHELL ]
+adds
+.B required
+and
+.B optional
+entries for one shell.
+.TP
+.B [hop.hints]
+.IR NAME " = " """hint"""
+shown next to a missing program.
+.TP
+.B [hop.guide]
+.B file
+is appended to
+.BR "hop help" ;
+a relative path is taken from the directory of
+.IR hop.toml ;
+lines starting with
+.B "# "
+are headings.
+.PP
+The default keys avoid the bindings of all eight shells in emacs and vi modes:
+F1 to F4 and F8 are taken by fish and PowerShell, and Alt with a letter is Esc
+followed by that letter in vi mode.
+.SH ENVIRONMENT
+.TP
+.BR PICK_SHELL_CANDIDATES ", " PICK_SHELL_DEFAULT ", " PICK_SHELL_TIMEOUT ", " PICK_SHELL_TIP
+Override
+.BR shells ,
+.BR default ,
+.B timeout
+and
+.B tip
+(0 hides it) from the menu settings.
+.TP
+.BR HOP_QUIET ", " BASHRC_QUIET
+Silence
+.BR "hop check" .
+.TP
+.B NO_COLOR
+Plain output.
+.SH EXIT STATUS
+.TP
+.B 0
+Success; a shell was picked.
+.TP
+.B 1
+Cancelled, no terminal, or fewer than two of the configured shells installed.
+.TP
+.B 2
+Usage error.
+.TP
+.B 78
+Configuration error.
+.TP
+.BR 130 ", " 143
+Interrupted by SIGINT or SIGTERM.
+.SH SEE ALSO
+.BR easyutils (1),
+.BR mnn (1)

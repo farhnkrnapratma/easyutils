@@ -1,4 +1,4 @@
-.TH MNN 1 "2026-11-12" "mnn 2.0.0" "User Commands"
+.TH MNN 1 "2026-12-12" "easyutils 1.0.0" "User Commands"
 .SH NAME
 mnn \- update package managers from a regular account, optionally on a schedule
 .SH SYNOPSIS
@@ -50,9 +50,9 @@ because a password prompt needs the terminal.
 Maximum concurrent targets with
 .BR \-\-parallel .
 .TP
-.BR \-s ", " \-\-skip " " \fINAME\fR
+.BI \-\-skip " NAME"
 Leave out a target from the selection, for example
-.BR "mnn \-s cargo" .
+.BR "mnn \-\-skip cargo" .
 Repeat the option, or separate names with commas, to skip several. An unknown
 name is a usage error.
 .TP
@@ -63,8 +63,12 @@ Read settings from
 .BI \-\-color " WHEN"
 .BR auto ", " always " or " never .
 .TP
-.B \-\-disable\-log
+.BR \-\-no\-log ", " \-\-disable\-log
 Do not write log files.
+.TP
+.B \-\-no\-color
+Same as
+.BR "\-\-color never" .
 .TP
 .B \-\-list\-targets
 List known targets with the reason each one is or is not available.
@@ -72,22 +76,14 @@ List known targets with the reason each one is or is not available.
 .BR \-c ", " \-\-gen\-config
 Write a default configuration file. An existing file is never overwritten.
 .TP
-.BR \-i ", " \-\-install ", " \-r ", " \-\-reinstall
-Install or reinstall
-.B mnn
-into
-.I ~/.local/bin
-and its library into
-.IR ~/.local/share/archive\-tools/lib .
+.B \-\-self\-update
+Update easyutils to the latest release through its installer.
 .TP
-.BR \-u ", " \-\-update
-Update the installed copy from the checkout.
+.B \-\-self\-uninstall
+Remove easyutils. Configuration and logs are kept.
 .TP
-.BR \-x ", " \-\-uninstall
-Remove the installed copy.
-.TP
-.BR \-p ", " \-\-purge
-Uninstall and remove the configuration and logs.
+.B \-\-self\-purge
+Remove easyutils together with its configuration and logs.
 .TP
 .BI \-\-run\-job " NAME"
 Run one configured job now, non-interactively. Used by scheduled units.
@@ -166,9 +162,9 @@ Windows targets, used from a bash environment such as Git Bash or MSYS2.
 Determinate Nix (system scope).
 .SH CONFIGURATION
 Settings are read from
-.I ~/.config/mnn/config.toml
+.I ~/.config/easyutils/mnn.toml
 (or
-.BR XDG_CONFIG_HOME/mnn/config.toml ).
+.BR XDG_CONFIG_HOME/easyutils/mnn.toml ).
 The file is TOML 1.1. Keys are snake_case. Unknown keys, wrong types and
 invalid values are reported with a position and exit with status 78. Settings
 given on the command line override the file, and
@@ -327,7 +323,7 @@ The simulation runs as your own user and never uses sudo. Nothing is changed.
 Before each target runs, mnn records the installed packages it can list with a
 read-only command: brew, npm and pnpm (global), uv tools, pipx, cargo, rustup
 toolchains and user flatpaks. The records go to
-.IR ~/.local/state/mnn/snapshots/ YYYYMMDD\-HHMMSS\-PID /
+.IR ~/.local/state/easyutils/mnn/snapshots/ YYYYMMDD\-HHMMSS\-PID /
 as one file per target, so a bad upgrade can be compared with the versions
 before it. Dry runs record nothing. Only the 20 most recent runs are kept. A
 failed listing is reported and does not stop the target.
@@ -367,16 +363,16 @@ Stopped on request (SIGINT, or SIGTERM from systemd) after the current step.
 Terminated by SIGTERM.
 .SH FILES
 .TP
-.I ~/.config/mnn/config.toml
+.I ~/.config/easyutils/mnn.toml
 Configuration.
 .TP
-.I ~/.local/state/mnn/mnn\-YYYYMMDD.log
+.I ~/.local/state/easyutils/mnn/mnn\-YYYYMMDD.log
 Daily log.
 .TP
-.I ~/.local/state/mnn/mnn.lock
+.I ~/.local/state/easyutils/mnn/mnn.lock
 Lock that prevents two runs at once.
 .TP
-.I ~/.local/state/mnn/jobs/
+.I ~/.local/state/easyutils/mnn/jobs/
 Last-run state for each scheduled job.
 .SH ENVIRONMENT
 .TP

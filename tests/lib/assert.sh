@@ -4,6 +4,10 @@ TEST_FILE=${TEST_FILE:-${BASH_SOURCE[1]-unknown}}
 TEST_PASS=0
 TEST_FAIL=0
 
+# The suite version, so tests follow lib/std/version.sh through a release.
+# shellcheck disable=SC2034
+EU_VERSION=$(sed -n 's/^EASYUTILS_VERSION=//p' "$(dirname -- "${BASH_SOURCE[0]}")/../../lib/std/version.sh")
+
 _assert_report()
 {
   local status=$1 label=$2 detail=$3

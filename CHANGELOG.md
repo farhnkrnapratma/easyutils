@@ -1,0 +1,13 @@
+# Changelog
+
+All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org).
+
+## 1.0.0-rc.1
+
+First release as easyutils, collecting `run`, `mnn`, `rnm`, `audit` and `hop`.
+
+- One shared `std::` library, one CLI (`-h -V -n --no-color --no-log --self-update --self-uninstall --self-purge`), one exit code table and one XDG layout (`~/.config/easyutils/<tool>.toml`, `~/.local/state/easyutils/<tool>/`); old per-tool files move there on first run.
+- `install.sh` installs signed releases with `--only`/`--exclude` tool selection, updates with rollback on a failed self-test, uninstall and purge.
+- `hop` replaces the `pick-shell`, `shell-help` and `show-keys` scripts: a shell menu, `hop init` integration for bash, zsh, fish, nushell, elvish, xonsh, PowerShell and tcsh, key bindings, a guide and a startup check, all read from `hop.toml`. The default keys (F5 to F7, F9 to F12) avoid every built-in binding of those shells in emacs and vi modes.
+- Nix flake with the package (and per-tool packages), checks, and a development shell with every shell `hop` supports and the tools from `bin/` on `PATH`.
+- Security: control characters are escaped in every displayed command and log line; scheduler units validate and quote paths and run as the owning user; locks and temporary files are race- and leak-free; unsafe configuration files are refused.

@@ -1,12 +1,21 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: 2026 Farhan Kurnia Pratama
+#
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+# Lints every shell file, checks formatting and the manual pages, then runs the tests.
+
 set -Eeuo pipefail
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 cd -- "$ROOT"
 
-mapfile -d '' shell_files < <(
-  find . \( -path ./node_modules -o -path ./graphify-out -o -path ./.git -o -path ./.claude -o -path ./confidentials \) -prune -o \
-    -type f \( -name '*.sh' -o -name 'setup.sh' \) -print0 | sort -z
+mapfile -t shell_files < <(
+  {
+    shfmt -f bin lib scripts tests install.sh
+    printf '%s\n' share/completions/bash/*
+  } | LC_ALL=C sort -u
 )
 
 status=0
@@ -30,11 +39,20 @@ fi
 
 if command -v shfmt > /dev/null 2>&1; then
   step "shfmt -d"
-  shfmt -d -i 2 -ci -fn -sr -bn -- "${shell_files[@]}" || status=1
+  shfmt -d -- "${shell_files[@]}" || status=1
 else
   printf 'shfmt not found; skipping\n' >&2
   status=1
 fi
+
+step "man pages"
+for page in share/man/man1/*.1; do
+  if ! groff -man -Tutf8 -ww -z -- "$page" 2>&1 | {
+    ! grep .
+  }; then
+    status=1
+  fi
+done
 
 step "tests"
 bash tests/run.sh || status=1

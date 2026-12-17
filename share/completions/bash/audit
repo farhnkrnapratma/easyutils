@@ -1,0 +1,15 @@
+# bash completion for audit
+_audit()
+{
+  local cur opts
+  COMPREPLY=()
+  cur="${COMP_WORDS[COMP_CWORD]}"
+  opts="-a --audit-only -n --dry-run --no-color -V --version -h --help"
+  if [[ $cur == -* ]]; then
+    mapfile -t COMPREPLY < <(compgen -W "$opts" -- "$cur")
+    return 0
+  fi
+  mapfile -t COMPREPLY < <(compgen -d -- "$cur")
+}
+
+complete -F _audit audit

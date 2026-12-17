@@ -1,16 +1,20 @@
+# SPDX-FileCopyrightText: 2026 Farhan Kurnia Pratama
+#
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 # shellcheck shell=bash
 # shellcheck disable=SC2034
-[[ ${_SYNC_SH_LOADED-} == 1 ]] && return 0
-_SYNC_SH_LOADED=1
+[[ ${_MNN_SYNC_LOADED-} == 1 ]] && return 0
+_MNN_SYNC_LOADED=1
 
-sync_env_noninteractive()
+mnn::sync::env_noninteractive()
 {
   export GIT_TERMINAL_PROMPT=0
   export GIT_SSH_COMMAND="ssh -o BatchMode=yes"
   export GIT_CONFIG_NOSYSTEM=1
 }
 
-sync_vcs_argv()
+mnn::sync::vcs_argv()
 {
   local vcs=$1 op=$2 path=$3 dry=${4:-0}
   _SYNC_ARGV=()
@@ -49,7 +53,7 @@ sync_vcs_argv()
   fi
 }
 
-sync_worktree_clean()
+mnn::sync::worktree_clean()
 {
   local vcs=$1 path=$2 out
   case $vcs in
@@ -65,7 +69,7 @@ sync_worktree_clean()
   [[ -z $out ]]
 }
 
-sync_git_relation()
+mnn::sync::git_relation()
 {
   local path=$1
   if ! git -C "$path" rev-parse --verify --quiet '@{u}' > /dev/null 2>&1; then
@@ -79,7 +83,7 @@ sync_git_relation()
   fi
 }
 
-sync_rsync_argv()
+mnn::sync::rsync_argv()
 {
   local source=$1 dest=$2 delete=$3 dry=$4
   shift 4

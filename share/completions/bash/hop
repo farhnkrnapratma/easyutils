@@ -1,0 +1,34 @@
+# bash completion for hop
+_hop()
+{
+  local cur prev opts shells="bash zsh fish nushell elvish xonsh pwsh tcsh"
+  COMPREPLY=()
+  cur="${COMP_WORDS[COMP_CWORD]}"
+  prev="${COMP_WORDS[COMP_CWORD - 1]}"
+  opts="--current --config -c --gen-config --color --no-color --no-log -n --dry-run --self-update --self-uninstall --self-purge -V --version -h --help"
+  case $prev in
+    --current | check | init)
+      mapfile -t COMPREPLY < <(compgen -W "$shells" -- "$cur"); return 0
+      ;;
+    switch)
+      mapfile -t COMPREPLY < <(compgen -W "tcsh" -- "$cur"); return 0
+      ;;
+    help)
+      mapfile -t COMPREPLY < <(compgen -W "keys menu programs guide" -- "$cur"); return 0
+      ;;
+    --color)
+      mapfile -t COMPREPLY < <(compgen -W "auto always never" -- "$cur"); return 0
+      ;;
+    --config)
+      mapfile -t COMPREPLY < <(compgen -f -- "$cur"); return 0
+      ;;
+    keys) return 0 ;;
+  esac
+  if [[ $cur == -* ]]; then
+    mapfile -t COMPREPLY < <(compgen -W "$opts" -- "$cur")
+    return 0
+  fi
+  mapfile -t COMPREPLY < <(compgen -W "keys help check init switch" -- "$cur")
+}
+
+complete -F _hop hop

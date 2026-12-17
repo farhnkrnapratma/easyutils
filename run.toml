@@ -1,0 +1,29 @@
+[check]
+default = "bash scripts/check.sh"
+
+[test]
+default = "bash tests/run.sh"
+only = "bash tests/run.sh"
+e2e = "bash tests/run.sh test_install"
+
+[lint]
+default = "shellcheck -S style $(shfmt -f bin lib scripts tests install.sh) share/completions/bash/*"
+
+[fmt]
+default = "nix fmt"
+check = "shfmt -d $(shfmt -f bin lib scripts tests install.sh) share/completions/bash/*"
+
+[dist]
+default = "bash scripts/dist.sh"
+
+[release]
+default = "bash scripts/release.sh"
+
+[install]
+default = "bash install.sh install --from-dir ."
+
+[graph]
+default = "graphify update ."
+
+[verify]
+default = ["check", "fmt.check"]

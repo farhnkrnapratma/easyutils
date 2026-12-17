@@ -35,11 +35,12 @@ python3 "$ROOT/tests/notify/fake_notifyd.py" "$WORK/received.log" > "$WORK/srv.e
 SRVPID=$!
 sleep 2
 
-# shellcheck source=../../lib/notify.sh
-source -- "$ROOT/lib/notify.sh"
+# shellcheck source=../../lib/std/core.sh
+source -- "$ROOT/lib/std/core.sh"
+std::core::import notify
 NOTIFY_DRY_RUN=0
-NOTIFY_BACKEND=notify_send notify_send low mnn-job "mnn: 3 updated" "uv & bun <ok>"
-NOTIFY_BACKEND=dbus notify_send critical mnn-job "mnn: failed" "cargo exit 1"
+NOTIFY_BACKEND=std::notify::send std::notify::send low mnn-job "mnn: 3 updated" "uv & bun <ok>"
+NOTIFY_BACKEND=dbus std::notify::send critical mnn-job "mnn: failed" "cargo exit 1"
 sleep 1
 
 received=$(cat "$WORK/received.log" 2> /dev/null)

@@ -1,7 +1,3 @@
-def "nu-complete run completion-modes" [] {
-  [bash fish zsh nu all detect]
-}
-
 def "nu-complete run targets" [] {
   ^run --targets
   | complete
@@ -21,15 +17,15 @@ export extern "run" [
   --file(-f): path
   --set(-s): string
   --init
+  --no-log
   --disable-log
+  --no-color
   --trust
   --gen-config(-c)
-  --install-completions: string@"nu-complete run completion-modes"
-  --install(-i)
-  --reinstall(-r)
-  --update(-u)
-  --uninstall(-x)
-  --purge(-p)
+  --self-update
+  --self-uninstall
+  --self-purge
+  --version(-V)
   --help(-h)
   target?: string@"nu-complete run targets"
   ...args: string@"nu-complete run targets"

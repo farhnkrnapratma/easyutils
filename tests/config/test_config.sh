@@ -3,23 +3,24 @@ set -Eeuo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 # shellcheck source=../lib/assert.sh
 source -- "$ROOT/tests/lib/assert.sh"
-# shellcheck source=../../lib/config.sh
-source -- "$ROOT/lib/config.sh"
+# shellcheck source=../../lib/std/core.sh
+source -- "$ROOT/lib/std/core.sh"
+std::core::import config
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/cfgtest.XXXXXX")
 trap 'rm -rf -- "$WORK"' EXIT
 
-cfg_define schema int 1
-cfg_define core.log bool true
-cfg_define core.log_retention int 14
-cfg_define core.on_error enum continue continue stop
-cfg_define mnn.targets strarray auto
-cfg_define mnn.parallel bool false
-cfg_define mnn.target.*.enabled bool true
-cfg_define job aot_placeholder ''
-cfg_define job.*.name string ''
-cfg_define job.*.dates duration daily
-cfg_alias disable-log core.log 1
+std::config::define schema int 1
+std::config::define core.log bool true
+std::config::define core.log_retention int 14
+std::config::define core.on_error enum continue continue stop
+std::config::define mnn.targets strarray auto
+std::config::define mnn.parallel bool false
+std::config::define mnn.target.*.enabled bool true
+std::config::define job aot_placeholder ''
+std::config::define job.*.name string ''
+std::config::define job.*.dates duration daily
+std::config::alias disable-log core.log 1
 
 write()
 {
@@ -27,12 +28,12 @@ write()
 }
 load()
 {
-  cfg_load "$WORK/c.toml"
+  std::config::load "$WORK/c.toml"
 }
 val()
 {
   local out=
-  cfg_get out "$1" > /dev/null && printf '%s' "$out"
+  std::config::get out "$1" > /dev/null && printf '%s' "$out"
 }
 
 write $'schema = 1\n[core]\nlog = false'
@@ -74,21 +75,22 @@ assert_contains "deprecated" "${CFG_WARNINGS[0]}" "deprecation warning recorded"
 write $'schema = 1\ndisable-log = "yes"'
 assert_false "legacy string alias is not accepted silently" load
 
-assert_true "duration parse minutes" cfg_duration_seconds 10min
+assert_true "duration parse minutes" std::config::duration_seconds 10min
 assert_eq 600 "$_CFG_SECONDS" "10min is 600 seconds"
-assert_true "duration parse days" cfg_duration_seconds 2d
+assert_true "duration parse days" std::config::duration_seconds 2d
 assert_eq 172800 "$_CFG_SECONDS" "2d is 172800 seconds"
-assert_false "duration rejects garbage" cfg_duration_seconds 10fortnights
+assert_false "duration rejects garbage" std::config::duration_seconds 10fortnights
 
+# shellcheck disable=SC2034 # read by std::config
 CFG_ENV_PREFIX=ZZTEST
 write $'schema = 1'
 load
 _env_out=
-cfg_get _env_out core.log_retention
+std::config::get _env_out core.log_retention
 assert_eq 14 "$_env_out" "file default used when environment variable is unset"
 export ZZTEST_CORE_LOG_RETENTION=99
 _env_out=
-cfg_get _env_out core.log_retention
+std::config::get _env_out core.log_retention
 assert_eq 99 "$_env_out" "environment overrides file and default"
 unset ZZTEST_CORE_LOG_RETENTION
 
