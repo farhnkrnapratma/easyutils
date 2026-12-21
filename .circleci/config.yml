@@ -195,11 +195,20 @@ workflows:
       - nix
       - secrets
       - commitlint
+      # glibc, busybox and the oldest supported bash on every PR; the other distros on release PRs
       - test:
           matrix:
             alias: test-matrix
             parameters:
-              image: ["debian:stable-slim", "ubuntu:20.04", "fedora:latest", "opensuse/tumbleweed:latest", "archlinux:latest", "alpine:latest", "bash:4.4"]
+              image: ["debian:stable-slim", "alpine:latest", "bash:4.4"]
+      - test:
+          filters:
+            branches:
+              only: /^release\/.*/
+          matrix:
+            alias: test-matrix-release
+            parameters:
+              image: ["ubuntu:20.04", "fedora:latest", "opensuse/tumbleweed:latest", "archlinux:latest"]
   release:
     jobs:
       - release-build:
