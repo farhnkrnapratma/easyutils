@@ -6,7 +6,7 @@ This repo uses **git-flow-next** (classic preset — https://git-flow.sh/). The 
 - `develop` — integration branch. `feature/*` and `bugfix/*` branch from and merge back into it.
 - `release/<name>`, `hotfix/<name>` — merge into `main` and are tagged `vX.Y.Z`.
 
-**Always sign off commits** (`git commit -s ...`). Commit messages follow [Conventional Commits](https://www.conventionalcommits.org), enforced by commitlint (`commitlint.config.js`) in the `commit-msg` hook and in CI.
+**Always sign off commits** (`git commit -s ...`). Commit messages follow [Conventional Commits](https://www.conventionalcommits.org), enforced by commitlint (`commitlint.config.ts`) in the `commit-msg` hook and in CI.
 
 ## Project
 
