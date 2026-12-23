@@ -6,57 +6,58 @@
 # shellcheck disable=SC2034,SC2016
 [[ ${_HOP_INIT_LOADED-} == 1 ]] && return 0
 _HOP_INIT_LOADED=1
-std::core::import cli hop/model
+std::core::import cli hop/model hop/guide
 
 # What a binding types: the shell switch is the switch-shell command that
 # every integration defines.
 _hop_init_cmd()
 {
-  if [[ $1 == @menu ]]; then printf switch-shell; else printf '%s' "$1"; fi
+  if [[ $2 == @menu ]]; then printf -v "$1" switch-shell; else printf -v "$1" '%s' "$2"; fi
 }
 
 # The escape sequence a key sends, in readline/zle notation.
 _hop_init_seq()
 {
-  case $1 in
-    f1) printf '\\eOP' ;;
-    f2) printf '\\eOQ' ;;
-    f3) printf '\\eOR' ;;
-    f4) printf '\\eOS' ;;
-    f5) printf '\\e[15~' ;;
-    f6) printf '\\e[17~' ;;
-    f7) printf '\\e[18~' ;;
-    f8) printf '\\e[19~' ;;
-    f9) printf '\\e[20~' ;;
-    f10) printf '\\e[21~' ;;
-    f11) printf '\\e[23~' ;;
-    f12) printf '\\e[24~' ;;
-    alt+*) printf '\\e%s' "${1#alt+}" ;;
+  local -n _his_out=$1
+  case $2 in
+    f1) _his_out='\eOP' ;;
+    f2) _his_out='\eOQ' ;;
+    f3) _his_out='\eOR' ;;
+    f4) _his_out='\eOS' ;;
+    f5) _his_out='\e[15~' ;;
+    f6) _his_out='\e[17~' ;;
+    f7) _his_out='\e[18~' ;;
+    f8) _his_out='\e[19~' ;;
+    f9) _his_out='\e[20~' ;;
+    f10) _his_out='\e[21~' ;;
+    f11) _his_out='\e[23~' ;;
+    f12) _his_out='\e[24~' ;;
+    alt+*) _his_out="\\e${2#alt+}" ;;
   esac
 }
 
 # Single quotes for sh-like shells (bash, zsh).
 _hop_sq()
 {
-  printf "'%s'" "${1//\'/\'\\\'\'}"
+  printf -v "$1" "'%s'" "${2//\'/\'\\\'\'}"
 }
 
 # Single quotes for fish, xonsh (Python) and nushell raw strings.
 _hop_fq()
 {
-  local s=${1//\\/\\\\}
-  printf "'%s'" "${s//\'/\\\'}"
+  local s=${2//\\/\\\\}
+  printf -v "$1" "'%s'" "${s//\'/\\\'}"
 }
 
 # Single quotes for elvish and PowerShell, where '' is a quote.
 _hop_dq()
 {
-  printf "'%s'" "${1//\'/\'\'}"
+  printf -v "$1" "'%s'" "${2//\'/\'\'}"
 }
 
 _hop_init_bash()
 {
-  local i seq arg map
+  local i seq cmd arg q map
   cat << 'EOF'
 switch-shell()
 {
@@ -70,10 +71,12 @@ switch-shell()
 }
 EOF
   for i in "${!HOP_BIND_KEY[@]}"; do
-    seq=$(_hop_init_seq "${HOP_BIND_KEY[i]}")
-    arg="\"$seq\": $(_hop_init_cmd "${HOP_BIND_RUN[i]}")"
+    _hop_init_seq seq "${HOP_BIND_KEY[i]}"
+    _hop_init_cmd cmd "${HOP_BIND_RUN[i]}"
+    arg="\"$seq\": $cmd"
+    _hop_sq q "$arg"
     for map in emacs vi-insert vi-command; do
-      printf 'bind -m %s -x %s\n' "$map" "$(_hop_sq "$arg")"
+      printf 'bind -m %s -x %s\n' "$map" "$q"
     done
   done
   if ((HOP_BASH_START)); then
@@ -93,13 +96,12 @@ fi
 EOF
   fi
   printf 'unset HOP_SKIP\n'
-  ((HOP_CHECK_ON_START)) && printf 'command hop check bash\n'
   return 0
 }
 
 _hop_init_zsh()
 {
-  local i seq map
+  local i seq cmd q qseq map
   cat << 'EOF'
 switch-shell()
 {
@@ -113,21 +115,23 @@ switch-shell()
 }
 EOF
   for i in "${!HOP_BIND_KEY[@]}"; do
-    seq=$(_hop_init_seq "${HOP_BIND_KEY[i]}")
-    printf '_hop_bind_%d() { BUFFER=%s; zle accept-line; }\n' "$i" "$(_hop_sq " $(_hop_init_cmd "${HOP_BIND_RUN[i]}")")"
+    _hop_init_seq seq "${HOP_BIND_KEY[i]}"
+    _hop_init_cmd cmd "${HOP_BIND_RUN[i]}"
+    _hop_sq q " $cmd"
+    _hop_sq qseq "$seq"
+    printf '_hop_bind_%d() { BUFFER=%s; zle accept-line; }\n' "$i" "$q"
     printf 'zle -N _hop_bind_%d\n' "$i"
     for map in emacs viins vicmd; do
-      printf 'bindkey -M %s %s _hop_bind_%d\n' "$map" "$(_hop_sq "$seq")" "$i"
+      printf 'bindkey -M %s %s _hop_bind_%d\n' "$map" "$qseq" "$i"
     done
   done
   printf 'unset HOP_SKIP\n'
-  ((HOP_CHECK_ON_START)) && printf 'command hop check zsh\n'
   return 0
 }
 
 _hop_init_fish()
 {
-  local i key new old body mode
+  local i key new old cmd q body mode
   cat << 'EOF'
 function switch-shell --description 'Pick another shell and switch to it'
     set -l c (command hop --current fish); or return 0
@@ -144,7 +148,9 @@ set -l _hop_old (string match -qr '^[0-3]\.' -- $version; and echo 1)
 EOF
   for i in "${!HOP_BIND_KEY[@]}"; do
     key=${HOP_BIND_KEY[i]}
-    body=$(_hop_fq "commandline -r -- $(_hop_fq "$(_hop_init_cmd "${HOP_BIND_RUN[i]}")"); commandline -f execute")
+    _hop_init_cmd cmd "${HOP_BIND_RUN[i]}"
+    _hop_fq q "$cmd"
+    _hop_fq body "commandline -r -- $q; commandline -f execute"
     case $key in
       f*) new=$key old="-k $key" ;;
       alt+*) new=alt-${key#alt+} old="\\e${key#alt+}" ;;
@@ -154,7 +160,6 @@ EOF
     done
   done
   printf 'set -e HOP_SKIP\n'
-  ((HOP_CHECK_ON_START)) && printf 'command hop check fish\n'
   return 0
 }
 
@@ -180,20 +185,19 @@ EOF
       f*) mod=none code=$key ;;
       alt+*) mod=alt code=char_${key#alt+} ;;
     esac
-    cmd=$(_hop_init_cmd "${HOP_BIND_RUN[i]}")
+    _hop_init_cmd cmd "${HOP_BIND_RUN[i]}"
     cmd=${cmd//\\/\\\\}
     printf '    { name: hop_%s, modifier: %s, keycode: %s, mode: [emacs, vi_insert, vi_normal], event: { send: executehostcommand, cmd: "%s" } }\n' \
       "${key/+/_}" "$mod" "$code" "${cmd//\"/\\\"}"
   done
   printf '])\n'
   printf 'hide-env --ignore-errors HOP_SKIP\n'
-  ((HOP_CHECK_ON_START)) && printf '^hop check nushell\n'
   return 0
 }
 
 _hop_init_elvish()
 {
-  local i key name
+  local i key name cmd q
   cat << 'EOF'
 use str
 use path
@@ -228,17 +232,17 @@ EOF
       f*) name=F${key#f} ;;
       alt+*) name=Alt-${key#alt+} ;;
     esac
-    printf 'set edit:insert:binding[%s] = { set edit:current-command = %s; edit:return-line }\n' \
-      "$name" "$(_hop_dq "$(_hop_init_cmd "${HOP_BIND_RUN[i]}")")"
+    _hop_init_cmd cmd "${HOP_BIND_RUN[i]}"
+    _hop_dq q "$cmd"
+    printf 'set edit:insert:binding[%s] = { set edit:current-command = %s; edit:return-line }\n' "$name" "$q"
   done
   printf 'unset-env HOP_SKIP\n'
-  ((HOP_CHECK_ON_START)) && printf 'e:hop check elvish\n'
   return 0
 }
 
 _hop_init_xonsh()
 {
-  local i key
+  local i key cmd q
   cat << 'EOF'
 def _hop_switch_shell(args=None):
     import os
@@ -269,9 +273,11 @@ def _hop_bind(prompter, history, completer, bindings, **kw):
 EOF
   for i in "${!HOP_BIND_KEY[@]}"; do
     key=${HOP_BIND_KEY[i]}
+    _hop_init_cmd cmd "${HOP_BIND_RUN[i]}"
+    _hop_fq q "$cmd"
     case $key in
-      f*) printf "        (('%s',), %s),\n" "$key" "$(_hop_fq "$(_hop_init_cmd "${HOP_BIND_RUN[i]}")")" ;;
-      alt+*) printf "        (('escape', '%s'), %s),\n" "${key#alt+}" "$(_hop_fq "$(_hop_init_cmd "${HOP_BIND_RUN[i]}")")" ;;
+      f*) printf "        (('%s',), %s),\n" "$key" "$q" ;;
+      alt+*) printf "        (('escape', '%s'), %s),\n" "${key#alt+}" "$q" ;;
     esac
   done
   cat << 'EOF'
@@ -281,13 +287,12 @@ EOF
 
 ${...}.pop('HOP_SKIP', None)
 EOF
-  ((HOP_CHECK_ON_START)) && printf '![hop check xonsh]\n'
   return 0
 }
 
 _hop_init_pwsh()
 {
-  local i key chord
+  local i key chord cmd q
   cat << 'EOF'
 function switch-shell {
     $c = "$(hop --current pwsh)".Trim()
@@ -320,10 +325,11 @@ EOF
       f*) chord=F${key#f} ;;
       alt+*) chord=Alt+${key#alt+} ;;
     esac
-    printf '_hop_bind %s %s\n' "$chord" "$(_hop_dq "$(_hop_init_cmd "${HOP_BIND_RUN[i]}")")"
+    _hop_init_cmd cmd "${HOP_BIND_RUN[i]}"
+    _hop_dq q "$cmd"
+    printf '_hop_bind %s %s\n' "$chord" "$q"
   done
   printf 'Remove-Item Function:_hop_bind\nRemove-Item Env:HOP_SKIP -ErrorAction Ignore\n'
-  ((HOP_CHECK_ON_START)) && printf '& hop check pwsh\n'
   return 0
 }
 
@@ -334,24 +340,31 @@ _hop_init_tcsh()
   local i seq cmd
   printf "alias switch-shell 'eval \"\`hop switch tcsh\`\"';\n"
   for i in "${!HOP_BIND_KEY[@]}"; do
-    seq=$(_hop_init_seq "${HOP_BIND_KEY[i]}")
-    cmd=$(_hop_init_cmd "${HOP_BIND_RUN[i]}")
+    _hop_init_seq seq "${HOP_BIND_KEY[i]}"
+    _hop_init_cmd cmd "${HOP_BIND_RUN[i]}"
     cmd=${cmd//\\/\\\\}
     cmd=${cmd//^/\\^}
     cmd=${cmd//!/\\!}
     printf "bindkey -s '%s' '^A^K%s\\\\n';\n" "${seq//\\e/^[}" "${cmd//\'/\'\\\'\'}"
   done
   printf 'unsetenv HOP_SKIP;\n'
-  ((HOP_CHECK_ON_START)) && printf 'hop check tcsh;\n'
   return 0
 }
 
 hop::init::print()
 {
-  local shell
-  shell=$(hop::model::shell_name "$1")
+  local shell=$1
+  [[ $shell == nu ]] && shell=nushell
   [[ " $HOP_SHELL_NAMES " == *" $shell "* ]] || std::cli::usage_die "unknown shell: $1 (known: $HOP_SHELL_NAMES)"
   "_hop_init_$shell"
+  # The startup check runs here rather than in a second hop process; nushell
+  # saves this output to a file, so it keeps the line.
+  ((HOP_CHECK_ON_START)) || return 0
+  if [[ $shell == nushell ]]; then
+    printf '^hop check nushell\n'
+  else
+    hop::guide::check "$shell"
+  fi
 }
 
 # hop::init::switch SHELL: run the menu and print the line that replaces the

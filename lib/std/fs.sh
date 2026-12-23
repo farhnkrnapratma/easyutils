@@ -66,17 +66,20 @@ std::fs::shared_access()
   ((8#$mode & 077))
 }
 
+# std::fs::unsafe_reason VAR PATH: why PATH is not safe to trust, or empty.
 std::fs::unsafe_reason()
 {
-  local path=$1
+  local -n _fur_out=$1
+  local path=$2
+  _fur_out=
   if [[ -L $path ]]; then
-    printf 'is a symlink'
+    _fur_out='is a symlink'
   elif [[ ! -f $path || ! -r $path ]]; then
-    printf 'is not a readable file'
+    _fur_out='is not a readable file'
   elif [[ ! -O $path ]]; then
-    printf 'is not owned by you'
+    _fur_out='is not owned by you'
   elif std::fs::shared_writable "$path"; then
-    printf 'is writable by group or others'
+    _fur_out='is writable by group or others'
   fi
 }
 

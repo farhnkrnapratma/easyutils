@@ -94,4 +94,59 @@ std::config::get _env_out core.log_retention
 assert_eq 99 "$_env_out" "environment overrides file and default"
 unset ZZTEST_CORE_LOG_RETENTION
 
+# The cache of load_file: a hit skips parsing; text, schema and version changes
+# and an unsafe or corrupt cache all parse the file again. A group-writable
+# cache follows std::fs::shared_writable, which allows a private user group.
+STD_TOOL=cfgtest
+export XDG_STATE_HOME=$WORK/state
+CACHE=$XDG_STATE_HOME/easyutils/cfgtest/config.cache
+tamper()
+{
+  sed -i 's/\[core\.log\]="false"/[core.log]="cached"/' "$CACHE"
+}
+cached_load()
+{
+  # shellcheck disable=SC2034 # read by std::config
+  CFG_VAL=()
+  std::config::load_file "$WORK/c.toml"
+}
+write $'schema = 1\n[core]\nlog = false'
+cached_load
+assert_true "load_file writes a cache" test -f "$CACHE"
+assert_eq 600 "$(stat -c %a "$CACHE")" "the cache is private"
+assert_eq false "$(val core.log)" "a miss parses the file"
+tamper
+cached_load
+assert_eq cached "$(val core.log)" "a hit restores the cache without parsing"
+# shellcheck disable=SC2034 # read by std::toml
+TOML_TYPE=()
+cached_load
+_toml_type=
+std::toml::type _toml_type core log
+assert_eq boolean "$_toml_type" "a hit restores the TOML store too"
+write $'schema = 1\n[core]\nlog = false\n'
+cached_load
+assert_eq false "$(val core.log)" "a change to the text parses again"
+tamper
+std::config::define core.extra bool false
+cached_load
+assert_eq false "$(val core.log)" "a change to the schema parses again"
+tamper
+# shellcheck disable=SC2034 # read by std::config
+EASYUTILS_VERSION=0.0.0-test
+cached_load
+assert_eq false "$(val core.log)" "a new version parses again"
+tamper
+chmod o+w "$CACHE"
+cached_load
+assert_eq false "$(val core.log)" "an other-writable cache is ignored"
+head -c 40 "$CACHE" > "$WORK/half" && cat "$WORK/half" > "$CACHE"
+err=$(cached_load 2>&1)
+assert_eq "" "$err" "a truncated cache is ignored quietly"
+cached_load
+assert_eq false "$(val core.log)" "a truncated cache falls back to parsing"
+printf 'declare -gA CFG_VAL=([core.log]="cached"\n' > "$CACHE"
+cached_load
+assert_eq false "$(val core.log)" "a corrupt cache falls back to parsing"
+
 test_finish

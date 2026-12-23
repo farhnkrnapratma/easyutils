@@ -6,7 +6,7 @@
 # shellcheck disable=SC2034
 [[ ${_STD_CONFIG_LOADED-} == 1 ]] && return 0
 _STD_CONFIG_LOADED=1
-std::core::import toml cli fs log
+std::core::import toml cli fs log version
 
 declare -gA CFG_TYPE=()
 declare -gA CFG_DEFAULT=()
@@ -49,20 +49,9 @@ _cfg_fail()
 
 _cfg_match()
 {
-  local pattern=$1 path=$2
-  local -a pseg=() aseg=()
-  local i
-  IFS=. read -r -a pseg <<< "$pattern"
-  IFS=. read -r -a aseg <<< "$path"
-  ((${#pseg[@]} == ${#aseg[@]})) || return 1
-  for ((i = 0; i < ${#pseg[@]}; i++)); do
-    if [[ ${pseg[i]} == '*' ]]; then
-      [[ -n ${aseg[i]} ]] || return 1
-      continue
-    fi
-    [[ ${pseg[i]} == "${aseg[i]}" ]] || return 1
-  done
-  return 0
+  local re=${1//./\\.}
+  re=^${re//\*/[^.]+}\$
+  [[ $2 =~ $re ]]
 }
 
 _cfg_schema_for()
@@ -136,20 +125,6 @@ _cfg_split()
   _CFG_SEGS+=("$s")
 }
 
-_cfg_join_segs()
-{
-  local out='' s first=1
-  for s; do
-    if ((first)); then
-      out=$s
-      first=0
-    else
-      out+=.$s
-    fi
-  done
-  printf '%s' "$out"
-}
-
 std::config::load()
 {
   local file=$1 path type value dotted key parent i elem n inverted
@@ -175,7 +150,8 @@ std::config::load()
       continue
     fi
     _cfg_split "$path"
-    dotted=$(_cfg_join_segs "${_CFG_SEGS[@]}")
+    printf -v dotted '%s.' "${_CFG_SEGS[@]}"
+    dotted=${dotted%.}
     inverted=0
     if [[ -n ${CFG_ALIAS[$dotted]+x} ]]; then
       CFG_WARNINGS+=("$file: '$dotted' is deprecated, use '${CFG_ALIAS[$dotted]}'")
@@ -289,13 +265,70 @@ std::config::duration_seconds()
   return 1
 }
 
+# The cache key: the file's text, the schema and the version, so an edit, a
+# new setting or an upgrade each parse the file again.
+_cfg_cache_key()
+{
+  local -n _cck_out=$1
+  local k
+  _cck_out="$EASYUTILS_VERSION"$'\n'"$2"$'\n'
+  for k in "${CFG_KEYS[@]}"; do
+    _cck_out+="$k ${CFG_TYPE[$k]} ${CFG_ENUM[$k]};"
+  done
+  for k in "${!CFG_ALIAS[@]}"; do
+    _cck_out+="$k>${CFG_ALIAS[$k]} ${CFG_ALIAS_INVERT[$k]};"
+  done
+  _cck_out+=$'\n'"$3"
+}
+
+# A cache that is missing, unsafe, corrupt or stale is ignored, never an error.
+_cfg_cache_restore()
+{
+  local cache=$1 key=$2 reason _CFG_CACHE_KEY='' _CFG_CACHE_OK=0
+  std::fs::unsafe_reason reason "$cache"
+  [[ -z $reason ]] || return 1
+  # shellcheck source=/dev/null
+  source -- "$cache" 2> /dev/null || return 1
+  [[ $_CFG_CACHE_OK == 1 && $_CFG_CACHE_KEY == "$key" ]]
+}
+
+_cfg_cache_save()
+{
+  local cache=$1 key=$2 dir=${1%/*} tmp v d
+  ((STD_DRY_RUN)) && return 0
+  [[ -d $dir ]] || (umask 077 && mkdir -p -- "$dir") 2> /dev/null || return 0
+  [[ ! -L $dir && -O $dir ]] || return 0
+  std::fs::mktemp "$dir" 2> /dev/null || return 0
+  tmp=$_STD_TMP_OUT
+  {
+    printf '_CFG_CACHE_KEY=%q\n' "$key"
+    # Tools also read tables such as [[job]] straight from the TOML store.
+    for v in CFG_VAL CFG_LIST CFG_LISTLEN CFG_WARNINGS TOML_TYPE TOML_VAL TOML_LEN TOML_ORDER; do
+      d=$(declare -p "$v")
+      printf 'declare -g%s\n' "${d#declare -}"
+    done
+    printf '_CFG_CACHE_OK=1\n'
+  } > "$tmp" 2> /dev/null || return 0
+  mv -f -- "$tmp" "$cache" 2> /dev/null || rm -f -- "$tmp"
+}
+
+# std::config::load_file PATH: load PATH, or return 1 when it does not exist.
+# The validated result is cached in the tool's state directory as config.cache.
 std::config::load_file()
 {
-  local path=$1 w reason
+  local path=$1 w reason text='' key cache='' state=${XDG_STATE_HOME:-${HOME-}/.local/state}
   std::fs::exists "$path" || return 1
-  reason=$(std::fs::unsafe_reason "$path")
+  std::fs::unsafe_reason reason "$path"
   [[ -z $reason ]] || std::cli::config_die "configuration $reason: $path"
-  std::config::load "$path" || std::cli::config_die "invalid $path: $CFG_ERROR"
+  if [[ $state == /* && $state != *..* ]]; then
+    cache=$state/easyutils/$STD_TOOL/config.cache
+    LC_ALL=C IFS= read -r -d '' text < "$path" || true
+    _cfg_cache_key key "$path" "$text"
+  fi
+  if [[ -z $cache ]] || ! _cfg_cache_restore "$cache" "$key"; then
+    std::config::load "$path" || std::cli::config_die "invalid $path: $CFG_ERROR"
+    [[ -z $cache ]] || _cfg_cache_save "$cache" "$key"
+  fi
   for w in "${CFG_WARNINGS[@]}"; do
     std::log::warn "$w"
   done

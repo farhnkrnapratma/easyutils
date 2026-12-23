@@ -152,8 +152,17 @@ for shell in bash zsh fish nushell elvish xonsh pwsh tcsh; do
   out=$(hop init "$shell")
   assert_eq 0 "$?" "init $shell succeeds"
   assert_contains "switch-shell" "$out" "init $shell defines switch-shell"
-  assert_contains "hop check" "$out" "init $shell runs the startup check"
+  if [[ $shell == nushell ]]; then
+    assert_contains "hop check" "$out" "init nushell, saved to a file, runs the check at start"
+  else
+    assert_false "init $shell checks in its own process, not a second hop" grep -q 'hop check' <<< "$out"
+  fi
 done
+printf '[hop.check]\nrequired = ["hop-missing-xyz"]\noptional = []\n' > "$CFG"
+err=$(hop init bash 2>&1 > "$WORK/init.out")
+assert_contains "hop-missing-xyz is not installed" "$err" "init reports missing programs on stderr"
+assert_false "init keeps the report out of the code it prints" grep -q 'hop-missing-xyz' "$WORK/init.out"
+rm -f -- "$CFG"
 out=$(hop init bash)
 assert_contains "bind -m vi-insert -x '\"\\e[15~\": switch-shell'" "$out" "bash binds F5 in vi insert mode"
 assert_contains "bind -m emacs -x '\"\\e[24~\": tmux'" "$out" "bash binds F12 in emacs mode"
@@ -161,7 +170,7 @@ assert_false "bash does not open the menu at start by default" grep -q '_HOP_STA
 printf '[hop.menu]\nbash_start = true\n[hop.check]\non_start = false\n' > "$CFG"
 out=$(hop init bash)
 assert_contains "_HOP_STARTED" "$out" "bash_start opens the menu when bash starts"
-assert_false "on_start = false drops the check" grep -q 'hop check' <<< "$out"
+assert_eq "" "$(hop init bash 2>&1 > /dev/null)" "on_start = false drops the check"
 rm -f -- "$CFG"
 assert_contains "bindkey -M viins '\\e[18~' _hop_bind_2" "$(hop init zsh)" "zsh binds F7 in viins"
 assert_contains "keycode: f10" "$(hop init nushell)" "nushell binds F10"

@@ -96,12 +96,13 @@ hop::model::load()
     std::config::list_get HOP_SHELLS hop.menu.shells
   fi
   for value in "${!HOP_SHELLS[@]}"; do
-    HOP_SHELLS[value]=$(hop::model::shell_name "${HOP_SHELLS[value]}")
+    [[ ${HOP_SHELLS[value]} == nu ]] && HOP_SHELLS[value]=nushell
     [[ " $HOP_SHELL_NAMES " == *" ${HOP_SHELLS[value]} "* ]] \
       || std::cli::config_die "hop.menu.shells: unknown shell '${HOP_SHELLS[value]}' (known: $HOP_SHELL_NAMES)"
   done
   std::config::get HOP_DEFAULT hop.menu.default
-  HOP_DEFAULT=$(hop::model::shell_name "${PICK_SHELL_DEFAULT:-$HOP_DEFAULT}")
+  HOP_DEFAULT=${PICK_SHELL_DEFAULT:-$HOP_DEFAULT}
+  [[ $HOP_DEFAULT == nu ]] && HOP_DEFAULT=nushell
   std::config::get HOP_TIMEOUT hop.menu.timeout
   HOP_TIMEOUT=${PICK_SHELL_TIMEOUT:-$HOP_TIMEOUT}
   [[ $HOP_TIMEOUT =~ ^[0-9]+$ ]] || std::cli::config_die "the menu timeout must be a whole number of seconds"

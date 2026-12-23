@@ -62,7 +62,8 @@ hop::guide::check()
   local -a _req=() _opt=()
   local _B _N _D _R _G _Y _Z
   [[ ${HOP_QUIET:-0} == 0 && ${BASHRC_QUIET:-0} == 0 ]] || return 0
-  shell=${1:+$(hop::model::shell_name "$1")}
+  shell=$1
+  [[ $shell == nu ]] && shell=nushell
   if [[ -n $shell && " $HOP_SHELL_NAMES " != *" $shell "* ]]; then
     std::cli::usage_die "unknown shell: $1 (known: $HOP_SHELL_NAMES)"
   fi

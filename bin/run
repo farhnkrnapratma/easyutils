@@ -360,7 +360,7 @@ find_project_config()
       dir="$(dirname -- "$dir")"
     done
   fi
-  reason=$(std::fs::unsafe_reason "$CONFIG_FILE")
+  std::fs::unsafe_reason reason "$CONFIG_FILE"
   [[ -z $reason ]] || std::cli::die "$(printf 'Project file %s: %q' "$reason" "$CONFIG_FILE")"
   PROJECT_DIR="$(dirname -- "$CONFIG_FILE")"
 }
