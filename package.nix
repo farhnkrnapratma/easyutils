@@ -16,7 +16,6 @@
     "run"
     "mnn"
     "rnm"
-    "audit"
     "hop"
   ],
 }:
@@ -28,7 +27,6 @@ let
     "run"
     "mnn"
     "rnm"
-    "audit"
     "hop"
   ];
   unknown = lib.subtractLists known tools;

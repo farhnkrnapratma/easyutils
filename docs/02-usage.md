@@ -13,7 +13,6 @@ mnn -n                     # show which package managers would be updated
 mnn schedule install       # install the jobs from ~/.config/easyutils/mnn.toml
 rnm -n ~/Downloads         # preview renaming to kebab-case
 rnm --rollback last        # undo the last rename
-audit -a ~/secrets         # report permission problems without changing them
 ```
 
-Each tool has a manual page: `man run`, `man mnn`, `man rnm`, `man audit`, `man hop`.
+Each tool has a manual page: `man run`, `man mnn`, `man rnm`, `man hop`.

@@ -11,7 +11,7 @@
 EU_REPO_URL=https://github.com/farhnkrnapratma/easyutils
 EU_LATEST_URL=https://sh.fkp.my.id/easyutils/latest
 EU_FINGERPRINT=440D2C6DF110AF257A97C26507723A92A04788B3
-EU_TOOLS="run mnn rnm audit hop"
+EU_TOOLS="run mnn rnm hop"
 
 eu_key()
 {
@@ -38,7 +38,7 @@ eu_usage()
   cat << 'USAGE'
 Usage: install.sh [COMMAND] [OPTIONS]
 
-Install, update or remove easyutils (run, mnn, rnm, audit, hop).
+Install, update or remove easyutils (run, mnn, rnm, hop).
 
 Commands:
   install     install a release (default)
@@ -49,7 +49,7 @@ Commands:
 
 Options:
   --version VERSION     install VERSION (for example v1.0.0) instead of the latest
-  --only TOOL[,TOOL]    install only these tools (run, mnn, rnm, audit, hop)
+  --only TOOL[,TOOL]    install only these tools (run, mnn, rnm, hop)
   --exclude TOOL[,TOOL] install every tool except these
   --prefix DIR          install under DIR (default: ~/.local)
   --system              install under /usr/local (run as root)
@@ -134,7 +134,7 @@ eu_parse_tools()
 
 eu_select_tools()
 {
-  local tool out=
+  local tool out='' saved=''
   if [ -n "$EU_ONLY" ]; then
     out=$EU_ONLY
   elif [ -n "$EU_EXCLUDE" ]; then
@@ -143,7 +143,15 @@ eu_select_tools()
     done
     out=${out# }
   elif [ -f "$EU_BASE/TOOLS" ]; then
-    out=$(cat -- "$EU_BASE/TOOLS")
+    # A tool that easyutils no longer ships (audit) drops out of the selection.
+    read -r saved < "$EU_BASE/TOOLS" || true
+    for tool in $saved; do
+      if eu_in_list "$tool" "$EU_TOOLS"; then
+        out="$out $tool"
+      fi
+    done
+    out=${out# }
+    [ -n "$out" ] || eu_usage_die "none of the installed tools is in this release; choose with --only"
   else
     out=$EU_TOOLS
   fi

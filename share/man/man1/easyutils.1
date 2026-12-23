@@ -15,9 +15,6 @@ update system and user package managers, optionally on a schedule.
 .BR rnm (1)
 rename files and directories to one case style, with rollback.
 .TP
-.BR audit (1)
-harden file permissions in a directory tree.
-.TP
 .BR hop (1)
 pick a shell from a menu, with key bindings, a guide and a startup check for
 eight shells.
@@ -38,8 +35,7 @@ Disable colored output (also honoured through
 .BR NO_COLOR ).
 .TP
 .B \-\-no\-log
-Do not write log files (not
-.BR audit ).
+Do not write log files.
 .TP
 .BR \-\-self\-update ", " \-\-self\-uninstall ", " \-\-self\-purge
 Update easyutils, remove it, or remove it together with its configuration and
@@ -95,5 +91,4 @@ is installed, against the key
 .BR run (1),
 .BR mnn (1),
 .BR rnm (1),
-.BR hop (1),
-.BR audit (1)
+.BR hop (1)

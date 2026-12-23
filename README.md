@@ -9,7 +9,6 @@ A collection of small, consistent command-line utilities built on one shared Bas
 | `run` | Runs tasks from the nearest `run.toml`, in parallel when you ask for several. Project files are trusted once, by content hash, before anything runs. |
 | `mnn` | Updates system and user package managers (apt, dnf, pacman, brew, nix, flatpak, cargo, npm, uv and more) from a regular account, optionally on a schedule. |
 | `rnm` | Renames files and directories to one case style, deepest first, with a journal that makes every run reversible. |
-| `audit` | Hardens file permissions in a directory tree and reports unencrypted `.env` files. |
 | `hop` | Picks a shell from a menu and sets up bash, zsh, fish, nushell, elvish, xonsh, PowerShell and tcsh around it: key bindings, a guide and a startup check, all from one config file. |
 
 Every tool shares the same flags, XDG paths and exit codes, and has a manual page (`man easyutils`).

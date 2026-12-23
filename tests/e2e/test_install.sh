@@ -175,12 +175,20 @@ PATH=$WORK/nogpg "$WORK/nogpg/bash" "$INSTALLER" --version v1.0.1 --force --pref
 assert_eq 0 "$?" "without gpg the checksum alone is accepted"
 assert_contains "checking checksums only" "$(cat "$WORK/out")" "missing gpg is reported"
 
-inst --exclude audit,mnn --version v1.0.1
+inst --exclude hop,mnn --version v1.0.1
 assert_eq 0 "$?" "changing the selection reinstalls"
-assert_eq "run rnm hop" "$(cat "$BASE/TOOLS")" "--exclude records the remaining tools"
+assert_eq "run rnm" "$(cat "$BASE/TOOLS")" "--exclude records the remaining tools"
 inst --only mnn,run --version v1.0.1
 assert_true "a newly selected tool is linked" test -L "$PREFIX/bin/mnn"
 assert_false "a deselected tool is unlinked" test -e "$PREFIX/bin/rnm"
+printf 'audit mnn run\n' > "$BASE/TOOLS"
+inst --version v1.0.1
+assert_eq 0 "$?" "an update with a saved tool that is no longer shipped succeeds"
+assert_eq "mnn run" "$(cat "$BASE/TOOLS")" "a tool that is no longer shipped drops out of the selection"
+printf 'audit\n' > "$BASE/TOOLS"
+inst --version v1.0.1
+assert_eq 2 "$?" "a selection with no shipped tool left asks for --only"
+printf 'mnn run\n' > "$BASE/TOOLS"
 
 inst --only nope
 assert_eq 2 "$?" "an unknown tool is a usage error"

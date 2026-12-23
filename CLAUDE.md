@@ -10,7 +10,7 @@ This repo uses **git-flow-next** (classic preset — https://git-flow.sh/). The 
 
 ## Project
 
-easyutils is five Bash 4.4+ tools (`bin/run`, `bin/mnn`, `bin/rnm`, `bin/audit`, `bin/hop`) on one library:
+easyutils is four Bash 4.4+ tools (`bin/run`, `bin/mnn`, `bin/rnm`, `bin/hop`) on one library:
 
 - `lib/std/*.sh` — shared modules. Public functions are `std::<module>::<fn>`, private ones `_std_<module>_<fn>`, globals `STD_*`. Load modules with `std::core::import <module>...`, never `source` them directly.
 - `lib/mnn/*.sh`, `lib/rnm/*.sh`, `lib/hop/*.sh` — tool-only modules (`mnn::<module>::<fn>`, `rnm::core::<fn>`, `hop::<module>::<fn>`).
