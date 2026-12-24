@@ -70,6 +70,13 @@ else
   printf 'python3 3.11+ not found; skipping TOML oracle\n' >&2
 fi
 
+if command -v bun > /dev/null 2>&1; then
+  step "release gate"
+  bun test scripts/ || status=1
+else
+  printf 'bun not found; skipping the release gate tests\n' >&2
+fi
+
 if ((status == 0)); then
   printf 'check passed\n'
 else
