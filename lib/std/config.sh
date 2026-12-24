@@ -281,33 +281,72 @@ _cfg_cache_key()
   _cck_out+=$'\n'"$3"
 }
 
-# A cache that is missing, unsafe, corrupt or stale is ignored, never an error.
+_CFG_CACHE_MAGIC='easyutils-config-cache 1'
+# Tools also read tables such as [[job]] straight from the TOML store.
+_CFG_CACHE_VARS=(CFG_VAL CFG_LIST CFG_LISTLEN CFG_WARNINGS TOML_TYPE TOML_VAL TOML_LEN TOML_ORDER)
+_CFG_CACHE_INDEXED=' CFG_WARNINGS TOML_ORDER '
+
+# The cache is NUL-separated data, never sourced: magic, key, then per array
+# its name, its entry count and each index and value. A cache that is missing,
+# unsafe, corrupt or stale is ignored, never an error.
 _cfg_cache_restore()
 {
-  local cache=$1 key=$2 reason _CFG_CACHE_KEY='' _CFG_CACHE_OK=0
+  local cache=$1 key=$2 reason i n v j end
+  local -a rec=()
   std::fs::unsafe_reason reason "$cache"
   [[ -z $reason ]] || return 1
-  # shellcheck source=/dev/null
-  source -- "$cache" 2> /dev/null || return 1
-  [[ $_CFG_CACHE_OK == 1 && $_CFG_CACHE_KEY == "$key" ]]
+  mapfile -d '' -t rec < "$cache" 2> /dev/null || return 1
+  [[ ${rec[0]-} == "$_CFG_CACHE_MAGIC" && ${rec[1]-} == "$key" ]] || return 1
+  i=2
+  for v in "${_CFG_CACHE_VARS[@]}"; do
+    [[ ${rec[i]-} == "$v" && ${rec[i + 1]-} =~ ^[0-9]{1,6}$ ]] || return 1
+    end=$((i + 2 + 2 * 10#${rec[i + 1]}))
+    ((end <= ${#rec[@]})) || return 1
+    # An indexed array's subscript is arithmetic, which would run $(...) in it.
+    if [[ $_CFG_CACHE_INDEXED == *" $v "* ]]; then
+      for ((j = i + 2; j < end; j += 2)); do
+        [[ ${rec[j]} =~ ^(0|[1-9][0-9]{0,8})$ ]] || return 1
+      done
+    else
+      for ((j = i + 2; j < end; j += 2)); do
+        [[ -n ${rec[j]} ]] || return 1
+      done
+    fi
+    i=$end
+  done
+  ((i == ${#rec[@]})) || return 1
+  i=2
+  for v in "${_CFG_CACHE_VARS[@]}"; do
+    local -n _ccr_arr=$v
+    _ccr_arr=()
+    n=$((10#${rec[i + 1]}))
+    end=$((i + 2 + 2 * n))
+    for ((j = i + 2; j < end; j += 2)); do
+      _ccr_arr["${rec[j]}"]=${rec[j + 1]}
+    done
+    unset -n _ccr_arr
+    i=$end
+  done
 }
 
 _cfg_cache_save()
 {
-  local cache=$1 key=$2 dir=${1%/*} tmp v d
+  local cache=$1 key=$2 dir=${1%/*} tmp v k
   ((STD_DRY_RUN)) && return 0
   [[ -d $dir ]] || (umask 077 && mkdir -p -- "$dir") 2> /dev/null || return 0
   [[ ! -L $dir && -O $dir ]] || return 0
   std::fs::mktemp "$dir" 2> /dev/null || return 0
   tmp=$_STD_TMP_OUT
   {
-    printf '_CFG_CACHE_KEY=%q\n' "$key"
-    # Tools also read tables such as [[job]] straight from the TOML store.
-    for v in CFG_VAL CFG_LIST CFG_LISTLEN CFG_WARNINGS TOML_TYPE TOML_VAL TOML_LEN TOML_ORDER; do
-      d=$(declare -p "$v")
-      printf 'declare -g%s\n' "${d#declare -}"
+    printf '%s\0%s\0' "$_CFG_CACHE_MAGIC" "$key"
+    for v in "${_CFG_CACHE_VARS[@]}"; do
+      local -n _ccs_arr=$v
+      printf '%s\0%s\0' "$v" "${#_ccs_arr[@]}"
+      for k in "${!_ccs_arr[@]}"; do
+        printf '%s\0%s\0' "$k" "${_ccs_arr[$k]}"
+      done
+      unset -n _ccs_arr
     done
-    printf '_CFG_CACHE_OK=1\n'
   } > "$tmp" 2> /dev/null || return 0
   mv -f -- "$tmp" "$cache" 2> /dev/null || rm -f -- "$tmp"
 }

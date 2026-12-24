@@ -100,9 +100,23 @@ unset ZZTEST_CORE_LOG_RETENTION
 STD_TOOL=cfgtest
 export XDG_STATE_HOME=$WORK/state
 CACHE=$XDG_STATE_HOME/easyutils/cfgtest/config.cache
+# cache_set NAME OFFSET VALUE: set the record OFFSET after the first NAME.
+cache_set()
+{
+  local -a rec=()
+  local i
+  mapfile -d '' -t rec < "$CACHE"
+  for ((i = 0; i < ${#rec[@]}; i++)); do
+    if [[ ${rec[i]} == "$1" ]]; then
+      rec[i + $2]=$3
+      break
+    fi
+  done
+  printf '%s\0' "${rec[@]}" > "$CACHE"
+}
 tamper()
 {
-  sed -i 's/\[core\.log\]="false"/[core.log]="cached"/' "$CACHE"
+  cache_set core.log 1 cached
 }
 cached_load()
 {
@@ -148,5 +162,32 @@ assert_eq false "$(val core.log)" "a truncated cache falls back to parsing"
 printf 'declare -gA CFG_VAL=([core.log]="cached"\n' > "$CACHE"
 cached_load
 assert_eq false "$(val core.log)" "a corrupt cache falls back to parsing"
+
+# The cache is data: shell code in it is never run.
+PWNED=$WORK/pwned
+printf 'touch %q\n_CFG_CACHE_OK=1\n' "$PWNED" > "$CACHE"
+cached_load
+assert_false "a cache holding a command does not run it" test -e "$PWNED"
+assert_eq false "$(val core.log)" "a cache holding a command falls back to parsing"
+cached_load
+cache_set core.log 1 "\$(touch $PWNED)\`touch $PWNED\`"
+cached_load
+assert_false "a value holding a command substitution does not run it" test -e "$PWNED"
+assert_eq "\$(touch $PWNED)\`touch $PWNED\`" "$(val core.log)" "the value is restored as text"
+cache_set CFG_VAL 2 "x\$(touch $PWNED)"
+cached_load
+assert_false "a key holding a command substitution does not run it" test -e "$PWNED"
+cached_load
+cache_set TOML_ORDER 2 "a[\$(touch $PWNED)]"
+cached_load
+assert_false "an indexed key holding a command is refused, not run" test -e "$PWNED"
+assert_eq false "$(val core.log)" "a bad indexed key falls back to parsing"
+cached_load
+cache_set TOML_ORDER 2 08
+err=$(cached_load 2>&1)
+assert_eq "" "$err" "an octal-looking index is refused quietly"
+cache_set CFG_VAL 2 ""
+err=$(cached_load 2>&1)
+assert_eq "" "$err" "an empty key is refused quietly"
 
 test_finish
