@@ -212,10 +212,10 @@ jobs:
                   "https://$CLOUDFLARE_ACCOUNT_ID.r2.cloudflarestorage.com/easyutils-sh/easyutils/$1" > /dev/null
               }
               put install.sh dist/install.sh "text/x-shellscript; charset=utf-8"
-              # latest follows every release until the first final release, then only finals.
+              # latest follows every release until the first final 0.x release, then only finals.
               move=1
               case $CIRCLE_TAG in
-                *-*) for t in $(git tag --list "v[0-9]*"); do case $t in *-*) ;; *) move=0 ;; esac; done ;;
+                *-*) for t in $(git tag --list "v0.*"); do case $t in *-*) ;; *) move=0 ;; esac; done ;;
               esac
               if [ "$move" = 1 ]; then
                 printf "%s\n" "$CIRCLE_TAG" > latest && put latest latest "text/plain; charset=utf-8"

@@ -277,20 +277,18 @@ out=$(cat "$WORK/out")
 assert_eq "$out" "${out//older/}" "update over 1.0.0 does not report a downgrade"
 
 derive "$EU_VERSION" 1.1.0
-printf 'v1.1.0\n' > "$WORK/www/latest"
+inst --only run,rnm --version v1.1.0 --force
+assert_eq "run (easyutils) 1.1.0" "$("$PREFIX/bin/run" -V 2> /dev/null)" "a legacy 1.1.0 release installs"
 inst update
-assert_eq 0 "$?" "update moves a 0.x install to a later 1.x release"
-assert_eq "run (easyutils) 1.1.0" "$("$PREFIX/bin/run" -V 2> /dev/null)" "update installs 1.1.0 over $EU_VERSION"
-printf 'v%s\n' "$EU_VERSION" > "$WORK/www/latest"
-inst update
-assert_eq 1 "$?" "update refuses to go back from 1.1.0 to $EU_VERSION"
+assert_eq 0 "$?" "update replaces a legacy 1.1.0 install with the latest 0.x release"
+assert_eq "run (easyutils) $EU_VERSION" "$("$PREFIX/bin/run" -V 2> /dev/null)" "update installs $EU_VERSION over 1.1.0"
 
 inst --only run,rnm --version v1.0.0 --force
 printf 'v1.0.0\n' > "$WORK/www/latest"
 inst update
-assert_eq 0 "$?" "update over the withdrawn 1.0.0 succeeds when latest is a new 1.0.0"
+assert_eq 0 "$?" "update over a legacy 1.0.0 succeeds even when latest names 1.0.0"
 out=$(cat "$WORK/out")
-assert_eq "$out" "${out//already the latest/}" "update reinstalls over the withdrawn 1.0.0 even at the same number"
+assert_eq "$out" "${out//already the latest/}" "update never calls a legacy 1.0.0 install the latest"
 
 mkdir -p "$XDG_CONFIG_HOME/easyutils" "$XDG_STATE_HOME/easyutils/run"
 printf 'schema = 1\n' > "$XDG_CONFIG_HOME/easyutils/run.toml"

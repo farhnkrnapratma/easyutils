@@ -106,10 +106,10 @@ describe("release gate on a real repository", () => {
     expect(readFileSync(join(dir, "notes.md"), "utf8")).toBe("### Added\n\n- Item for 0.1.0-alpha.1.\n");
   });
 
-  test.serial("rejects a tag that is not a dotted version", () => {
+  test.serial("rejects a tag that is not a zero-based version", () => {
     repo(section("0.1.0-alpha.1", "2026-12-25"));
-    expect(main(["v2026.12.25.1"])).toEqual(["v2026.12.25.1: not a vX.Y.Z[-alpha|beta|rc.N] tag"]);
-    expect(main([])).toEqual(["(no tag): not a vX.Y.Z[-alpha|beta|rc.N] tag"]);
+    expect(main(["v2026.12.25.1"])).toEqual(["v2026.12.25.1: not a v0.y.z[-alpha|beta|rc.N] tag"]);
+    expect(main([])).toEqual(["(no tag): not a v0.y.z[-alpha|beta|rc.N] tag"]);
   });
 
   test.serial("requires the first release to be v0.1.0-alpha.1", () => {
@@ -141,15 +141,18 @@ describe("release gate on a real repository", () => {
     expect(main(["v0.1.0-alpha.3"])).toEqual(["v0.1.0-alpha.3 is more than one step after v0.1.0-alpha.1"]);
   });
 
-  test.serial("allows a major step from a final release", () => {
-    repo(section("1.0.0", "2026-12-26") + section("0.9.4", "2026-12-25"));
+  test.serial("never accepts a 1.x release and moves from 0.9.4 to 0.10.0", () => {
+    repo(section("1.0.0", "2026-12-26") + section("0.10.0", "2026-12-26") + section("0.9.4", "2026-12-25"));
     tag("v0.9.4", "2026-12-25T10:00:00+07:00");
-    commit("feat!: stable");
+    commit("feat: next");
     tag("v1.0.0", "2026-12-26T10:00:00+07:00");
-    expect(main(["v1.0.0"])).toEqual([]);
+    expect(main(["v1.0.0"])).toEqual(["v1.0.0: not a v0.y.z[-alpha|beta|rc.N] tag"]);
     run("git", ["tag", "-d", "v1.0.0"]);
-    tag("v1.1.0", "2026-12-26T10:00:00+07:00");
-    expect(main(["v1.1.0"])).toContain("v1.1.0 is more than one step after v0.9.4");
+    tag("v1.0.0-alpha.1", "2026-12-26T10:00:00+07:00");
+    expect(main(["v1.0.0-alpha.1"])).toEqual(["v1.0.0-alpha.1: not a v0.y.z[-alpha|beta|rc.N] tag"]);
+    run("git", ["tag", "-d", "v1.0.0-alpha.1"]);
+    tag("v0.10.0", "2026-12-26T10:00:00+07:00");
+    expect(main(["v0.10.0"])).toEqual([]);
   });
 
   test.serial("rejects a tag older than the previous release", () => {

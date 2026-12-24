@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 // Checks a release tag against the release standard before anything is published:
-// signed annotated tag, a version one step after the previous release (the first is 0.1.0-alpha.1),
+// signed annotated tag, zero-based version one step after the previous release,
 // a later calendar day (Asia/Jakarta) than the previous release unless it is a hotfix,
 // and a dated CHANGELOG.md section whose body becomes the release notes.
 //
@@ -15,29 +15,29 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
 const LABELS = ["alpha", "beta", "rc"] as const;
 type Label = (typeof LABELS)[number];
-export type Version = { major: number; minor: number; patch: number; pre?: { label: Label; n: number } };
+export type Version = { minor: number; patch: number; pre?: { label: Label; n: number } };
 
 export function parseVersion(tag: string): Version | null {
-  const m = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(alpha|beta|rc)\.([1-9]\d*))?$/.exec(tag);
+  const m = /^v?0\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(alpha|beta|rc)\.([1-9]\d*))?$/.exec(tag);
   if (!m) return null;
-  const v: Version = { major: Number(m[1]), minor: Number(m[2]), patch: Number(m[3]) };
-  if (m[4]) v.pre = { label: m[4] as Label, n: Number(m[5]) };
+  const v: Version = { minor: Number(m[1]), patch: Number(m[2]) };
+  if (m[3]) v.pre = { label: m[3] as Label, n: Number(m[4]) };
   return v;
 }
 
 export function format(v: Version): string {
-  return `${v.major}.${v.minor}.${v.patch}${v.pre ? `-${v.pre.label}.${v.pre.n}` : ""}`;
+  return `0.${v.minor}.${v.patch}${v.pre ? `-${v.pre.label}.${v.pre.n}` : ""}`;
 }
 
 export function compare(a: Version, b: Version): number {
   const rank = (v: Version) => (v.pre ? LABELS.indexOf(v.pre.label) : LABELS.length);
-  return a.major - b.major || a.minor - b.minor || a.patch - b.patch || rank(a) - rank(b) || (a.pre?.n ?? 0) - (b.pre?.n ?? 0);
+  return a.minor - b.minor || a.patch - b.patch || rank(a) - rank(b) || (a.pre?.n ?? 0) - (b.pre?.n ?? 0);
 }
 
 // Exactly one step: alpha.N → alpha.N+1 | beta.1, beta.N → beta.N+1 | rc.1, rc.N → rc.N+1 | final,
-// final x.y.z → x.y.(z+1), x.(y+1).0 or (x+1).0.0, as a final or as the first pre-release (label.1).
+// final 0.y.z → 0.y.(z+1) or 0.(y+1).0, as a final or as the first pre-release (label.1).
 export function isNextStep(prev: Version, next: Version): boolean {
-  const same = prev.major === next.major && prev.minor === next.minor && prev.patch === next.patch;
+  const same = prev.minor === next.minor && prev.patch === next.patch;
   if (prev.pre) {
     const i = LABELS.indexOf(prev.pre.label);
     if (!same) return false;
@@ -46,9 +46,8 @@ export function isNextStep(prev: Version, next: Version): boolean {
     return LABELS.indexOf(next.pre.label) === i + 1 && next.pre.n === 1;
   }
   const bump =
-    (next.major === prev.major && next.minor === prev.minor && next.patch === prev.patch + 1) ||
-    (next.major === prev.major && next.minor === prev.minor + 1 && next.patch === 0) ||
-    (next.major === prev.major + 1 && next.minor === 0 && next.patch === 0);
+    (next.minor === prev.minor && next.patch === prev.patch + 1) ||
+    (next.minor === prev.minor + 1 && next.patch === 0);
   return bump && (!next.pre || next.pre.n === 1);
 }
 
@@ -86,7 +85,7 @@ export function main(argv: string[] = process.argv.slice(2)): string[] {
   const errors: string[] = [];
 
   const version = parseVersion(tag);
-  if (!version || !tag.startsWith("v")) return [`${tag || "(no tag)"}: not a vX.Y.Z[-alpha|beta|rc.N] tag`];
+  if (!version || !tag.startsWith("v")) return [`${tag || "(no tag)"}: not a v0.y.z[-alpha|beta|rc.N] tag`];
 
   if (git("cat-file", "-t", tag) !== "tag") errors.push(`${tag} is a lightweight tag; use git tag -s`);
   if (existsSync("KEYS")) spawnSync("gpg", ["--batch", "--quiet", "--import", "KEYS"], { stdio: "ignore" });
@@ -99,7 +98,7 @@ export function main(argv: string[] = process.argv.slice(2)): string[] {
   const [when, subject] = meta(tag);
   const day = jakartaDate(Number(when));
 
-  const releases = git("tag", "--list", "v*")
+  const releases = git("tag", "--list", "v0.*")
     .split("\n")
     .flatMap((t) => {
       const v = parseVersion(t);

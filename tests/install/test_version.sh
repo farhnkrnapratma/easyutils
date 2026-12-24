@@ -15,7 +15,7 @@ eu_die()
   exit 1
 }
 # install.sh runs main on its last line, so only these functions are loaded from it.
-eval "$(sed -n '/^eu_normalize_version()$/,/^}$/p; /^eu_older()$/,/^}$/p; /^eu_withdrawn()$/,/^}$/p' "$ROOT/install.sh")"
+eval "$(sed -n '/^eu_normalize_version()$/,/^}$/p; /^eu_older()$/,/^}$/p; /^eu_legacy()$/,/^}$/p' "$ROOT/install.sh")"
 
 valid()
 {
@@ -37,13 +37,13 @@ for ((i = 0; i + 1 < ${#ordered[@]}; i++)); do
   assert_false "$b is not older than $a" eu_older "$b" "$a"
 done
 assert_false "a version is not older than itself" eu_older 0.1.0-beta.1 0.1.0-beta.1
-for v in 1.0.0 1.0.0-rc.1 1.0.0-rc.2; do
-  assert_true "$v is the withdrawn line that update may replace" eu_withdrawn "$v"
+for v in 1.0.0 1.0.0-rc.1 1.0.0-rc.2 1.0.0-rc.3 1.0.1 1.1.0 2.0.0; do
+  assert_true "$v is a legacy version that update replaces" eu_legacy "$v"
 done
-for v in 0.1.0-alpha.1 0.1.0 1.0.1 1.1.0 2.0.0 1.0.0-rc.3; do
-  assert_false "$v is not withdrawn, so update never goes back from it" eu_withdrawn "$v"
+for v in 0.1.0-alpha.1 0.1.0 0.9.9 0.10.0; do
+  assert_false "$v is a release, so update never goes back from it" eu_legacy "$v"
 done
-assert_true "a later 1.x release is newer than any 0.x" eu_older 0.9.9 1.1.0
+assert_true "eu_older still orders a legacy 1.x above any 0.x" eu_older 0.9.9 1.1.0
 assert_true "update still refuses a latest 0.1.0-alpha.1 over an installed 0.1.0-alpha.2" eu_older 0.1.0-alpha.1 0.1.0-alpha.2
 
 test_finish

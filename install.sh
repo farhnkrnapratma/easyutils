@@ -585,13 +585,13 @@ eu_older()
     { exit !(key($1) < key($2)) }'
 }
 
-# The withdrawn 1.0.0 line came before 0.x, so update may replace it with any release, even one of the same number.
-eu_withdrawn()
+# Releases are always 0.x, so any other installed version is a legacy one that update replaces.
+eu_legacy()
 {
   case $1 in
-    1.0.0 | 1.0.0-rc.1 | 1.0.0-rc.2) return 0 ;;
+    0.*) return 1 ;;
   esac
-  return 1
+  return 0
 }
 
 eu_check_system_prefix()
@@ -631,11 +631,11 @@ eu_do_install()
       fi
       if [ "$EU_COMMAND" = update ] && [ -z "$EU_VERSION" ]; then
         current=$(eu_current_version || true)
-        if [ "$current" = "$v" ] && ! eu_withdrawn "$current" && [ "$EU_FORCE" != 1 ] && [ -z "$EU_ONLY$EU_EXCLUDE" ]; then
+        if [ "$current" = "$v" ] && ! eu_legacy "$current" && [ "$EU_FORCE" != 1 ] && [ -z "$EU_ONLY$EU_EXCLUDE" ]; then
           eu_log "easyutils $v is already the latest"
           return 0
         fi
-        if [ -n "$current" ] && ! eu_withdrawn "$current" && eu_older "$v" "$current"; then
+        if [ -n "$current" ] && ! eu_legacy "$current" && eu_older "$v" "$current"; then
           eu_die "the latest release $v is older than the installed $current; pass --version to downgrade"
         fi
       fi

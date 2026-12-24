@@ -33,12 +33,12 @@ Tests use the small assertion helpers in `tests/lib/assert.sh`; each `tests/*/te
 
 ## Releasing
 
-The first release is `0.1.0-alpha.1`. Each release moves exactly one step: `-alpha.N` → `-beta.N` → `-rc.N` → final, and a final `x.y.z` moves to `x.y.(z+1)`, `x.(y+1).0` or `(x+1).0.0`, as a final or as its first pre-release. A release tag must fall on a later calendar day (Asia/Jakarta) than the previous one, unless it is a hotfix: the tag message starts with `hotfix:` and the commit comes from a `hotfix/*` branch.
+Versions follow ZeroVer: the major number is always 0, so there is never a `1.0.0`. Each cycle goes `0.y.z-alpha.N` → `-beta.N` → `-rc.N` → `0.y.z`, and each release moves exactly one step. A release tag must fall on a later calendar day (Asia/Jakarta) than the previous one, unless it is a hotfix: the tag message starts with `hotfix:` and the commit comes from a `hotfix/*` branch.
 
 1. On a `release/X.Y.Z` branch, bump `EASYUTILS_VERSION` in `lib/std/version.sh` and the `.TH` lines of the manual pages, and move the `## [Unreleased]` entries of `CHANGELOG.md` under `## [X.Y.Z] - YYYY-MM-DD`, dated the day you tag. Merge it into `main` and push the signed tag: `git tag -s vX.Y.Z -m "chore(release): X.Y.Z"`.
 2. The `release-gate` job checks the tag against these rules and the signature against `KEYS`. CircleCI then builds the archive and checksum files and creates a draft GitHub release whose notes are that changelog section.
 3. `run release vX.Y.Z` rebuilds the archive locally, checks it matches CI, signs the checksum files with the release key (pinentry asks for the passphrase), uploads the signatures and publishes the release.
-4. Approve the `hold-publish` job in CircleCI; it verifies the signatures and uploads `install.sh` and `latest` to `sh.fkp.my.id`. `latest` follows every release until the first final release, and after that only final releases.
+4. Approve the `hold-publish` job in CircleCI; it verifies the signatures and uploads `install.sh` and `latest` to `sh.fkp.my.id`. `latest` follows every release until the first final `0.y.z`, and after that only final releases.
 
 ## Submitting changes
 
