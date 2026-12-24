@@ -36,7 +36,7 @@ std::cli::set_action()
 
 std::cli::refuse_root()
 {
-  if [[ $(id -u) == 0 ]]; then
+  if ((EUID == 0)); then
     printf '%s: refusing to run as root\n' "$STD_TOOL" >&2
     exit 1
   fi

@@ -39,9 +39,9 @@ prints the integration for a shell. It defines
 which opens the menu and replaces the shell with the one you pick, binds the
 keys from
 .IR hop.toml ,
-and runs
+and runs the startup check of
 .B hop check
-at startup. Load it from each shell's configuration:
+(for nushell, from the saved file). Load it from each shell's configuration:
 .TP
 .B bash, zsh
 .B eval """$(hop init bash)"""

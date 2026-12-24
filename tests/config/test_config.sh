@@ -94,4 +94,100 @@ std::config::get _env_out core.log_retention
 assert_eq 99 "$_env_out" "environment overrides file and default"
 unset ZZTEST_CORE_LOG_RETENTION
 
+# The cache of load_file: a hit skips parsing; text, schema and version changes
+# and an unsafe or corrupt cache all parse the file again. A group-writable
+# cache follows std::fs::shared_writable, which allows a private user group.
+STD_TOOL=cfgtest
+export XDG_STATE_HOME=$WORK/state
+CACHE=$XDG_STATE_HOME/easyutils/cfgtest/config.cache
+# cache_set NAME OFFSET VALUE: set the record OFFSET after the first NAME.
+cache_set()
+{
+  local -a rec=()
+  local i
+  mapfile -d '' -t rec < "$CACHE"
+  for ((i = 0; i < ${#rec[@]}; i++)); do
+    if [[ ${rec[i]} == "$1" ]]; then
+      rec[i + $2]=$3
+      break
+    fi
+  done
+  printf '%s\0' "${rec[@]}" > "$CACHE"
+}
+tamper()
+{
+  cache_set core.log 1 cached
+}
+cached_load()
+{
+  # shellcheck disable=SC2034 # read by std::config
+  CFG_VAL=()
+  std::config::load_file "$WORK/c.toml"
+}
+write $'schema = 1\n[core]\nlog = false'
+cached_load
+assert_true "load_file writes a cache" test -f "$CACHE"
+assert_eq 600 "$(stat -c %a "$CACHE")" "the cache is private"
+assert_eq false "$(val core.log)" "a miss parses the file"
+tamper
+cached_load
+assert_eq cached "$(val core.log)" "a hit restores the cache without parsing"
+# shellcheck disable=SC2034 # read by std::toml
+TOML_TYPE=()
+cached_load
+_toml_type=
+std::toml::type _toml_type core log
+assert_eq boolean "$_toml_type" "a hit restores the TOML store too"
+write $'schema = 1\n[core]\nlog = false\n'
+cached_load
+assert_eq false "$(val core.log)" "a change to the text parses again"
+tamper
+std::config::define core.extra bool false
+cached_load
+assert_eq false "$(val core.log)" "a change to the schema parses again"
+tamper
+# shellcheck disable=SC2034 # read by std::config
+EASYUTILS_VERSION=0.0.0-test
+cached_load
+assert_eq false "$(val core.log)" "a new version parses again"
+tamper
+chmod o+w "$CACHE"
+cached_load
+assert_eq false "$(val core.log)" "an other-writable cache is ignored"
+head -c 40 "$CACHE" > "$WORK/half" && cat "$WORK/half" > "$CACHE"
+err=$(cached_load 2>&1)
+assert_eq "" "$err" "a truncated cache is ignored quietly"
+cached_load
+assert_eq false "$(val core.log)" "a truncated cache falls back to parsing"
+printf 'declare -gA CFG_VAL=([core.log]="cached"\n' > "$CACHE"
+cached_load
+assert_eq false "$(val core.log)" "a corrupt cache falls back to parsing"
+
+# The cache is data: shell code in it is never run.
+PWNED=$WORK/pwned
+printf 'touch %q\n_CFG_CACHE_OK=1\n' "$PWNED" > "$CACHE"
+cached_load
+assert_false "a cache holding a command does not run it" test -e "$PWNED"
+assert_eq false "$(val core.log)" "a cache holding a command falls back to parsing"
+cached_load
+cache_set core.log 1 "\$(touch $PWNED)\`touch $PWNED\`"
+cached_load
+assert_false "a value holding a command substitution does not run it" test -e "$PWNED"
+assert_eq "\$(touch $PWNED)\`touch $PWNED\`" "$(val core.log)" "the value is restored as text"
+cache_set CFG_VAL 2 "x\$(touch $PWNED)"
+cached_load
+assert_false "a key holding a command substitution does not run it" test -e "$PWNED"
+cached_load
+cache_set TOML_ORDER 2 "a[\$(touch $PWNED)]"
+cached_load
+assert_false "an indexed key holding a command is refused, not run" test -e "$PWNED"
+assert_eq false "$(val core.log)" "a bad indexed key falls back to parsing"
+cached_load
+cache_set TOML_ORDER 2 08
+err=$(cached_load 2>&1)
+assert_eq "" "$err" "an octal-looking index is refused quietly"
+cache_set CFG_VAL 2 ""
+err=$(cached_load 2>&1)
+assert_eq "" "$err" "an empty key is refused quietly"
+
 test_finish

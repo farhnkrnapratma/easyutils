@@ -27,4 +27,4 @@ fi
 set -Eeuo pipefail
 
 # shellcheck source=core.sh
-source -- "$(dirname -- "${BASH_SOURCE[0]}")/core.sh"
+source -- "${BASH_SOURCE[0]%/*}/core.sh"
