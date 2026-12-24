@@ -574,13 +574,14 @@ eu_hints()
   fi
 }
 
+# Versions are zero-based; the 1.x line came first and sorts below every 0.x.
 eu_older()
 {
   printf '%s %s\n' "$1" "$2" | awk '
     function key(v, a, n, r) {
       n = split(v, a, /[.-]/)
       r = n < 5 ? 3 : a[4] == "alpha" ? 0 : a[4] == "beta" ? 1 : 2
-      return sprintf("%09d%09d%09d%d%09d", a[1], a[2], a[3], r, n < 5 ? 0 : a[5])
+      return sprintf("%d%09d%09d%09d%d%09d", a[1] == 0, a[1], a[2], a[3], r, n < 5 ? 0 : a[5])
     }
     { exit !(key($1) < key($2)) }'
 }
