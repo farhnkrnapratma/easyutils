@@ -7,17 +7,18 @@ import { changelogSection, compare, isHotfix, isNextStep, jakartaDate, parseVers
 
 const v = (s: string) => parseVersion(s)!;
 
-test("parses only zero-based dotted versions", () => {
-  expect(v("v0.1.0-alpha.1")).toEqual({ minor: 1, patch: 0, pre: { label: "alpha", n: 1 } });
-  for (const bad of ["v1.0.0", "v0.1.0-alpha1", "v0.1.0-alpha.0", "v2026.12.22.4", "v0.01.0", "v0.1.0-dev.1"])
+test("parses only dotted versions", () => {
+  expect(v("v0.1.0-alpha.1")).toEqual({ major: 0, minor: 1, patch: 0, pre: { label: "alpha", n: 1 } });
+  expect(v("v1.2.3")).toEqual({ major: 1, minor: 2, patch: 3 });
+  for (const bad of ["v01.0.0", "v0.1.0-alpha1", "v0.1.0-alpha.0", "v2026.12.22.4", "v0.01.0", "v0.1.0-dev.1"])
     expect(parseVersion(bad)).toBeNull();
 });
 
 test("orders alpha < beta < rc < final, numerically", () => {
-  const sorted = ["0.1.0", "0.1.0-alpha.10", "0.1.0-rc.1", "0.1.0-alpha.2", "0.1.0-beta.1", "0.1.1-alpha.1"]
+  const sorted = ["0.1.0", "0.1.0-alpha.10", "0.1.0-rc.1", "0.1.0-alpha.2", "0.1.0-beta.1", "0.1.1-alpha.1", "1.0.0-alpha.1", "0.10.0"]
     .map(v)
     .sort(compare);
-  expect(sorted).toEqual(["0.1.0-alpha.2", "0.1.0-alpha.10", "0.1.0-beta.1", "0.1.0-rc.1", "0.1.0", "0.1.1-alpha.1"].map(v));
+  expect(sorted).toEqual(["0.1.0-alpha.2", "0.1.0-alpha.10", "0.1.0-beta.1", "0.1.0-rc.1", "0.1.0", "0.1.1-alpha.1", "0.10.0", "1.0.0-alpha.1"].map(v));
 });
 
 test("allows exactly one step", () => {
@@ -29,6 +30,11 @@ test("allows exactly one step", () => {
     ["0.1.0", "0.1.1"],
     ["0.1.0", "0.2.0-alpha.1"],
     ["0.1.3", "0.2.0"],
+    ["0.9.4", "1.0.0"],
+    ["0.9.4", "1.0.0-alpha.1"],
+    ["1.0.0-rc.3", "1.0.0"],
+    ["1.2.3", "1.2.4"],
+    ["1.2.3", "2.0.0-alpha.1"],
   ];
   const bad = [
     ["0.1.0-alpha.1", "0.1.0-alpha.3"],
@@ -38,6 +44,10 @@ test("allows exactly one step", () => {
     ["0.1.0", "0.1.2"],
     ["0.1.0", "0.2.1"],
     ["0.1.0", "0.2.0-beta.2"],
+    ["0.9.4", "1.0.1"],
+    ["0.9.4", "1.1.0"],
+    ["0.9.4", "2.0.0"],
+    ["1.2.3", "1.2.3-rc.1"],
   ];
   for (const [a, b] of ok) expect(isNextStep(v(a), v(b))).toBe(true);
   for (const [a, b] of bad) expect(isNextStep(v(a), v(b))).toBe(false);

@@ -585,7 +585,7 @@ eu_older()
     { exit !(key($1) < key($2)) }'
 }
 
-# The withdrawn 1.0.0 line came before 0.x, so update may replace it with any release.
+# The withdrawn 1.0.0 line came before 0.x, so update may replace it with any release, even one of the same number.
 eu_withdrawn()
 {
   case $1 in
@@ -631,7 +631,7 @@ eu_do_install()
       fi
       if [ "$EU_COMMAND" = update ] && [ -z "$EU_VERSION" ]; then
         current=$(eu_current_version || true)
-        if [ "$current" = "$v" ] && [ "$EU_FORCE" != 1 ] && [ -z "$EU_ONLY$EU_EXCLUDE" ]; then
+        if [ "$current" = "$v" ] && ! eu_withdrawn "$current" && [ "$EU_FORCE" != 1 ] && [ -z "$EU_ONLY$EU_EXCLUDE" ]; then
           eu_log "easyutils $v is already the latest"
           return 0
         fi

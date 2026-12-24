@@ -99,26 +99,26 @@ afterAll(() => {
 });
 
 describe("release gate on a real repository", () => {
-  test("passes the first signed release and writes its notes", () => {
+  test.serial("passes the first signed release and writes its notes", () => {
     const dir = repo(section("0.1.0-alpha.1", "2026-12-25"));
     tag("v0.1.0-alpha.1", "2026-12-25T10:00:00+07:00");
     expect(main(["v0.1.0-alpha.1", "--notes", "notes.md"])).toEqual([]);
     expect(readFileSync(join(dir, "notes.md"), "utf8")).toBe("### Added\n\n- Item for 0.1.0-alpha.1.\n");
   });
 
-  test("rejects a tag that is not a zero-based version", () => {
+  test.serial("rejects a tag that is not a dotted version", () => {
     repo(section("0.1.0-alpha.1", "2026-12-25"));
-    expect(main(["v2026.12.25.1"])).toEqual(["v2026.12.25.1: not a v0.y.z[-alpha|beta|rc.N] tag"]);
-    expect(main([])).toEqual(["(no tag): not a v0.y.z[-alpha|beta|rc.N] tag"]);
+    expect(main(["v2026.12.25.1"])).toEqual(["v2026.12.25.1: not a vX.Y.Z[-alpha|beta|rc.N] tag"]);
+    expect(main([])).toEqual(["(no tag): not a vX.Y.Z[-alpha|beta|rc.N] tag"]);
   });
 
-  test("requires the first release to be v0.1.0-alpha.1", () => {
+  test.serial("requires the first release to be v0.1.0-alpha.1", () => {
     repo(section("0.1.0-alpha.2", "2026-12-25"));
     tag("v0.1.0-alpha.2", "2026-12-25T10:00:00+07:00");
     expect(main(["v0.1.0-alpha.2"])).toEqual(["the first release must be v0.1.0-alpha.1, not v0.1.0-alpha.2"]);
   });
 
-  test("rejects lightweight and unsigned tags", () => {
+  test.serial("rejects lightweight and unsigned tags", () => {
     repo(section("0.1.0-alpha.1", "2026-12-25"));
     tag("v0.1.0-alpha.1", "2026-12-25T10:00:00+07:00", "lightweight");
     expect(main(["v0.1.0-alpha.1"])).toContain("v0.1.0-alpha.1 is a lightweight tag; use git tag -s");
@@ -127,13 +127,13 @@ describe("release gate on a real repository", () => {
     expect(main(["v0.1.0-alpha.1"])).toEqual(["v0.1.0-alpha.1 has no good signature from a key in KEYS"]);
   });
 
-  test("requires KEYS in the repository", () => {
+  test.serial("requires KEYS in the repository", () => {
     repo(section("0.1.0-alpha.1", "2026-12-25"), false);
     tag("v0.1.0-alpha.1", "2026-12-25T10:00:00+07:00");
     expect(main(["v0.1.0-alpha.1"])).toEqual(["KEYS (the public signing key) is missing from the repository"]);
   });
 
-  test("allows exactly one version step after the previous release", () => {
+  test.serial("allows exactly one version step after the previous release", () => {
     repo(section("0.1.0-alpha.3", "2026-12-26") + section("0.1.0-alpha.1", "2026-12-25"));
     tag("v0.1.0-alpha.1", "2026-12-25T10:00:00+07:00");
     commit("feat: next");
@@ -141,7 +141,18 @@ describe("release gate on a real repository", () => {
     expect(main(["v0.1.0-alpha.3"])).toEqual(["v0.1.0-alpha.3 is more than one step after v0.1.0-alpha.1"]);
   });
 
-  test("rejects a tag older than the previous release", () => {
+  test.serial("allows a major step from a final release", () => {
+    repo(section("1.0.0", "2026-12-26") + section("0.9.4", "2026-12-25"));
+    tag("v0.9.4", "2026-12-25T10:00:00+07:00");
+    commit("feat!: stable");
+    tag("v1.0.0", "2026-12-26T10:00:00+07:00");
+    expect(main(["v1.0.0"])).toEqual([]);
+    run("git", ["tag", "-d", "v1.0.0"]);
+    tag("v1.1.0", "2026-12-26T10:00:00+07:00");
+    expect(main(["v1.1.0"])).toContain("v1.1.0 is more than one step after v0.9.4");
+  });
+
+  test.serial("rejects a tag older than the previous release", () => {
     repo(section("0.1.0-alpha.1", "2026-12-26"));
     tag("v0.1.0-alpha.2", "2026-12-25T10:00:00+07:00");
     commit("fix: later");
@@ -149,7 +160,7 @@ describe("release gate on a real repository", () => {
     expect(main(["v0.1.0-alpha.1"])).toEqual(["v0.1.0-alpha.1 is not newer than v0.1.0-alpha.2"]);
   });
 
-  test("requires a later Jakarta day unless the release is a hotfix", () => {
+  test.serial("requires a later Jakarta day unless the release is a hotfix", () => {
     repo(section("0.1.0-alpha.2", "2026-12-25") + section("0.1.0-alpha.1", "2026-12-25"));
     tag("v0.1.0-alpha.1", "2026-12-25T10:00:00+07:00");
     commit("fix: same day");
@@ -163,7 +174,7 @@ describe("release gate on a real repository", () => {
     expect(main(["v0.1.0-alpha.2"])).toEqual([]);
   });
 
-  test("requires a dated, non-empty changelog section", () => {
+  test.serial("requires a dated, non-empty changelog section", () => {
     repo("");
     tag("v0.1.0-alpha.1", "2026-12-25T10:00:00+07:00");
     expect(main(["v0.1.0-alpha.1"])).toEqual(['CHANGELOG.md has no "## [0.1.0-alpha.1] - 2026-12-25" section']);
