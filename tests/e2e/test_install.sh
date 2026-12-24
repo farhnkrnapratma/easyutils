@@ -225,6 +225,9 @@ inst --only run --version v1.0.1
 if setsid --help 2>&1 | grep -q -- --wait; then
   setsid -w "$BASH" "$INSTALLER" purge --prefix "$PREFIX" < /dev/null > "$WORK/out" 2>&1
   assert_eq 1 "$?" "purge without a terminal needs -y"
+  assert_contains "pass -y to confirm without a terminal" "$(cat "$WORK/out")" "purge explains why it needs -y"
+  out=$(cat "$WORK/out")
+  assert_eq "$out" "${out//\/dev\/tty/}" "purge without a terminal prints no raw /dev/tty error"
 fi
 inst purge -y
 assert_eq 0 "$?" "purge -y succeeds"

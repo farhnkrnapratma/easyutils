@@ -399,6 +399,12 @@ run_mnn --config "$WORK/legacy.toml" --list-targets
 assert_eq 0 "$?" "legacy top-level config keys still load"
 assert_contains "deprecated" "$(cat "$WORK/out")" "legacy keys produce deprecation warnings"
 
+XDG_STATE_HOME=$WORK/empty-state run_mnn rollback
+assert_eq 0 "$?" "rollback without snapshots succeeds"
+assert_contains "no snapshots recorded yet" "$(cat "$WORK/out")" "rollback without snapshots says so"
+out=$(cat "$WORK/out")
+assert_eq "$out" "${out//snapshot \*/}" "rollback without snapshots prints no literal glob"
+
 rb="$XDG_STATE_HOME/easyutils/mnn/snapshots/20261113-140000-111"
 mkdir -p "$rb"
 printf '/x/lib\n├── typescript@5.0.0\n└── @scope/tool@2.0.0\n├── evil;rm@1.0\n' > "$rb/npm.txt"
