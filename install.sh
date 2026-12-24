@@ -48,7 +48,7 @@ Commands:
   version     print the installed version
 
 Options:
-  --version VERSION     install VERSION (for example v1.0.0) instead of the latest
+  --version VERSION     install VERSION (for example v0.1.0-alpha.1) instead of the latest
   --only TOOL[,TOOL]    install only these tools (run, mnn, rnm, hop)
   --exclude TOOL[,TOOL] install every tool except these
   --prefix DIR          install under DIR (default: ~/.local)
@@ -162,7 +162,7 @@ eu_select_tools()
 eu_normalize_version()
 {
   local v=${1#v}
-  printf '%s' "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$' || eu_die "invalid version: $1"
+  printf '%s' "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$' || eu_die "invalid version: $1"
   printf '%s' "$v"
 }
 
@@ -577,9 +577,10 @@ eu_hints()
 eu_older()
 {
   printf '%s %s\n' "$1" "$2" | awk '
-    function key(v, a, n) {
+    function key(v, a, n, r) {
       n = split(v, a, /[.-]/)
-      return sprintf("%09d%09d%09d%09d", a[1], a[2], a[3], n > 4 ? a[5] : 999999999)
+      r = n < 5 ? 3 : a[4] == "alpha" ? 0 : a[4] == "beta" ? 1 : 2
+      return sprintf("%09d%09d%09d%d%09d", a[1], a[2], a[3], r, n < 5 ? 0 : a[5])
     }
     { exit !(key($1) < key($2)) }'
 }

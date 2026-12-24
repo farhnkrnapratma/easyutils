@@ -15,7 +15,7 @@ out=${1:-$root/dist}
 cd -- "$root"
 
 version=$(sed -n 's/^EASYUTILS_VERSION=//p' lib/std/version.sh)
-[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] || {
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]] || {
   printf 'dist: bad EASYUTILS_VERSION: %s\n' "$version" >&2
   exit 1
 }
