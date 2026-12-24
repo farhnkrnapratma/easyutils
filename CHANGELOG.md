@@ -7,11 +7,19 @@ All notable changes are listed here. The project follows [Semantic Versioning](h
 ### Removed
 
 - **Breaking:** `audit` is removed. Its permission report was too narrow to keep in the suite; `find DIR -perm /022` and `chmod` cover it. Updating an install that included it drops it from the installed tool list and removes its links; `--only audit` is now an unknown tool.
+- `mnn`: the `notify.on_start` and `notify.on_interactive` settings are removed. They were accepted but never did anything; a configuration that still sets them is refused as an unknown setting (exit 78).
 
 ### Changed
 
 - `hop init` adds about 35 ms to shell startup instead of about 400 ms: the configuration is no longer parsed twice per shell, helpers no longer fork per key, and the startup check runs inside `hop init` instead of a second `hop` process. If you save the output of `hop init` to a file instead of evaluating it, the startup check no longer runs from that file; nushell's documented setup keeps it.
 - Every tool caches its validated configuration in `$XDG_STATE_HOME/easyutils/<tool>/config.cache`, keyed on the file's text, the settings schema and the version. A missing, unsafe or corrupt cache is ignored; delete the file to clear it.
+
+### Fixed
+
+- `mnn`: `notify.backend = "notify-send"` is accepted again, and `notify.backend`, `notify.app_name`, `notify.icon` and `notify.expire_timeout_ms` in `mnn.toml` now take effect. `NOTIFY_BACKEND` still overrides the backend for one run.
+- `rnm` deletes its logs older than `core.log_retention` days, as `mnn` does.
+- `rnm --rollback -n` no longer reports false conflicts for files inside renamed directories.
+- The `rnm --rollback` log line names the run ID instead of the run's start time in seconds.
 
 ## 1.0.0
 

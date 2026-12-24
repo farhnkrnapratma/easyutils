@@ -64,7 +64,7 @@ _notify_detect()
   for cmd in notify-send gdbus kdialog; do
     if command -v "$cmd" > /dev/null 2>&1; then
       case $cmd in
-        notify-send) _NOTIFY_CHOSEN=std::notify::send ;;
+        notify-send) _NOTIFY_CHOSEN=notify-send ;;
         gdbus) _NOTIFY_CHOSEN=dbus ;;
         kdialog) _NOTIFY_CHOSEN=kdialog ;;
       esac
@@ -84,7 +84,7 @@ _notify_argv()
     critical) urg_num=2 ;;
   esac
   case $backend in
-    std::notify::send)
+    notify-send)
       _NOTIFY_ARGV=(notify-send --app-name="$NOTIFY_APP" --urgency="$urgency" --expire-time="$NOTIFY_EXPIRE_MS" --icon="$NOTIFY_ICON" -h "string:x-canonical-private-synchronous:$tag" -- "$title" "$body")
       ;;
     dbus)
@@ -119,7 +119,7 @@ std::notify::send()
   if ((${#_NOTIFY_ARGV[@]} == 0)); then
     return 0
   fi
-  if [[ $_NOTIFY_CHOSEN == dbus || $_NOTIFY_CHOSEN == std::notify::send || $_NOTIFY_CHOSEN == kdialog ]]; then
+  if [[ $_NOTIFY_CHOSEN == dbus || $_NOTIFY_CHOSEN == notify-send || $_NOTIFY_CHOSEN == kdialog ]]; then
     std::notify::session_bus > /dev/null 2>&1 || true
   fi
   if ((${NOTIFY_DRY_RUN:-0})); then

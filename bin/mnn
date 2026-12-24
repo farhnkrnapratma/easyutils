@@ -112,9 +112,7 @@ std::config::define schedule.persistent bool true
 std::config::define notify.enable bool true
 std::config::define notify.on_success bool true
 std::config::define notify.on_failure bool true
-std::config::define notify.on_start bool false
-std::config::define notify.on_interactive bool false
-std::config::define notify.backend enum auto auto std::notify::send dbus kdialog osascript termux none
+std::config::define notify.backend enum auto auto notify-send dbus kdialog osascript termux none
 std::config::define notify.expire_timeout_ms int 8000
 std::config::define notify.app_name string mnn
 std::config::define notify.icon string software-update-available
@@ -308,6 +306,12 @@ _mnn_load_config()
   std::config::get MNN_ON_ERROR core.on_error
   std::config::get MNN_ELEVATE mnn.elevate
   std::config::get MNN_JOBS mnn.jobs
+  if [[ ${NOTIFY_BACKEND:-auto} == auto ]]; then
+    std::config::get NOTIFY_BACKEND notify.backend
+  fi
+  std::config::get NOTIFY_APP notify.app_name
+  std::config::get NOTIFY_ICON notify.icon
+  std::config::get NOTIFY_EXPIRE_MS notify.expire_timeout_ms
   if [[ $STD_COLOR_MODE == auto ]]; then
     std::config::get STD_COLOR_MODE core.color
   fi
