@@ -13,6 +13,13 @@ All notable changes are listed here. The project follows [Semantic Versioning](h
 - `hop init` adds about 35 ms to shell startup instead of about 400 ms: the configuration is no longer parsed twice per shell, helpers no longer fork per key, and the startup check runs inside `hop init` instead of a second `hop` process. If you save the output of `hop init` to a file instead of evaluating it, the startup check no longer runs from that file; nushell's documented setup keeps it.
 - Every tool caches its validated configuration in `$XDG_STATE_HOME/easyutils/<tool>/config.cache`, keyed on the file's text, the settings schema and the version. A missing, unsafe or corrupt cache is ignored; delete the file to clear it.
 
+### Fixed
+
+- `mnn`: `notify.backend = "notify-send"` is accepted again, and `notify.backend`, `notify.app_name`, `notify.icon` and `notify.expire_timeout_ms` in `mnn.toml` now take effect. `NOTIFY_BACKEND` still overrides the backend for one run.
+- `rnm` deletes its logs older than `core.log_retention` days, as `mnn` does.
+- `rnm --rollback -n` no longer reports false conflicts for files inside renamed directories.
+- The `rnm --rollback` log line names the run ID instead of the run's start time in seconds.
+
 ## 1.0.0
 
 First release as easyutils, collecting `run`, `mnn`, `rnm`, `audit` and `hop`.
