@@ -641,6 +641,7 @@ _mnn_cmd_rollback()
 {
   local run=$1 dir
   local -a runs=("$MNN_STATE_DIR"/snapshots/*/)
+  [[ -d ${runs[0]} ]] || runs=()
   if [[ -z $run ]]; then
     if ((${#runs[@]} == 0)); then
       std::log::info "no snapshots recorded yet"

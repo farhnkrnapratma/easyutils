@@ -649,7 +649,8 @@ eu_do_purge()
 {
   local answer dir
   if [ "$EU_YES" != 1 ] && [ "$EU_DRY_RUN" != 1 ]; then
-    [ -r /dev/tty ] || eu_die "purge removes configuration and logs; pass -y to confirm without a terminal"
+    # /dev/tty can be readable yet fail to open when there is no controlling terminal.
+    (: < /dev/tty) 2> /dev/null || eu_die "purge removes configuration and logs; pass -y to confirm without a terminal"
     printf 'Remove easyutils with its schedules, configuration and logs? [y/N] ' > /dev/tty
     read -r answer < /dev/tty || answer=
     case $answer in
