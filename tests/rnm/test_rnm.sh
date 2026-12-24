@@ -159,4 +159,24 @@ assert_eq 2 "$rename_lines" "control-character names are planned on one line eac
 assert_false "no raw escape byte reaches the output" grep -q $'\033' "$WORK/ctl.out"
 assert_contains "\$'" "$(cat "$WORK/ctl.out")" "newline name is shown quoted"
 
+rm -rf -- "$T" "$XDG_STATE_HOME/easyutils/rnm/journal"
+mkdir -p -- "$T/Dir One/Sub Dir" "$XDG_STATE_HOME/easyutils/rnm"
+printf 'x' > "$T/Dir One/Sub Dir/File Name.txt"
+printf 'y' > "$T/Top File.txt"
+LOGS=$XDG_STATE_HOME/easyutils/rnm
+: > "$LOGS/rnm-20000101.log"
+touch -d '30 days ago' -- "$LOGS/rnm-20000101.log"
+: > "$LOGS/rnm-20000102.log"
+nested_before=$(snapshot)
+bash "$RNM" "$T" > /dev/null 2>&1
+assert_false "logs older than core.log_retention are removed" test -e "$LOGS/rnm-20000101.log"
+assert_true "recent logs are kept" test -e "$LOGS/rnm-20000102.log"
+run_id=$(basename -- "$(ls "$LOGS/journal/"*.jnl)" .jnl)
+bash "$RNM" --rollback -n > "$WORK/nested.out" 2>&1
+assert_eq 0 "$?" "a dry-run rollback of renamed directories finds no conflicts"
+assert_contains "4 would be restored, 0 already original, 0 conflict(s)" "$(cat "$WORK/nested.out")" "the dry run plans every nested restore"
+assert_contains "rolling back $run_id in" "$(cat "$WORK/nested.out")" "the rollback log names the run ID"
+bash "$RNM" --rollback > /dev/null 2>&1
+assert_eq "$nested_before" "$(snapshot)" "the real rollback restores the nested tree"
+
 test_finish

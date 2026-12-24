@@ -118,6 +118,7 @@ schema = 1
 
 [core]
 log = true
+log_retention = 14        # days of logs to keep
 
 [rnm]
 case = "kebab"            # kebab, snake, camel, pascal or screaming_snake

@@ -508,6 +508,7 @@ _rnm_run()
   if ((RNM_LOG_ENABLED)); then
     STD_LOGFILE=$RNM_STATE_DIR/rnm-$(date +%Y%m%d).log
     (umask 077 && : >> "$STD_LOGFILE")
+    find "$RNM_STATE_DIR" -maxdepth 1 -name 'rnm-*.log' -mtime +"$RNM_LOG_RETENTION" -delete 2> /dev/null || true
   fi
   std::journal::open_new "$RNM_JOURNAL_DIR" || std::cli::die "cannot open journal in $RNM_JOURNAL_DIR"
   trap '_rnm_on_signal' INT TERM HUP
@@ -571,15 +572,29 @@ _rnm_resolve_journal()
   std::cli::die "no recorded run matches: $ROLLBACK_ID"
 }
 
+_rnm_dry_path()
+{
+  local -n _rdp_out=$1
+  local j
+  _rdp_out=$2
+  for ((j = ${#_RNM_DRY_FROM[@]} - 1; j >= 0; j--)); do
+    if [[ $_rdp_out == "${_RNM_DRY_FROM[j]}"/* ]]; then
+      _rdp_out=${_RNM_DRY_TO[j]}${_rdp_out#"${_RNM_DRY_FROM[j]}"}
+    fi
+  done
+}
+
 _rnm_rollback()
 {
   local seq src dst tmp kind ino ident srcx dstx tmpx outcome shown_dst shown_src conflicts=0 restored=0 already=0 ok
+  local srcp dstp tmpp
+  local -a _RNM_DRY_FROM=() _RNM_DRY_TO=()
   _rnm_resolve_journal
   if ! std::journal::read "$_RNM_JOURNAL"; then
     std::cli::die "$JOURNAL_ERROR"
   fi
   local root=${JOURNAL_HEADER[3]}
-  std::log::info "rolling back ${JOURNAL_HEADER[2]} in $root"
+  std::log::info "rolling back ${JOURNAL_HEADER[1]} in $root"
   if ((STD_DRY_RUN == 0)); then
     std::lock::acquire "$RNM_STATE_DIR/rnm.lock"
     std::journal::open_append "$_RNM_JOURNAL" || std::cli::die "cannot open journal: $_RNM_JOURNAL"
@@ -592,13 +607,20 @@ _rnm_rollback()
     dst=${JOURNAL_DST[seq]}
     tmp=${JOURNAL_TMP[seq]}
     ino=${JOURNAL_INO[seq]}
+    srcp=$src dstp=$dst tmpp=$tmp
+    # A dry run moves no parent, so look where earlier restores left its children.
+    if ((STD_DRY_RUN)); then
+      _rnm_dry_path srcp "$src"
+      _rnm_dry_path dstp "$dst"
+      _rnm_dry_path tmpp "$tmp"
+    fi
     srcx=0
     dstx=0
     tmpx=0
-    _rnm_exists "$src" && srcx=1
-    _rnm_exists "$dst" && dstx=1
+    _rnm_exists "$srcp" && srcx=1
+    _rnm_exists "$dstp" && dstx=1
     if [[ -n $tmp ]]; then
-      _rnm_exists "$tmp" && tmpx=1
+      _rnm_exists "$tmpp" && tmpx=1
     fi
     outcome=
     if [[ $kind == case ]]; then
@@ -617,7 +639,7 @@ _rnm_rollback()
       fi
     fi
     if [[ $outcome == move-dst || $outcome == move-tmp ]]; then
-      _rnm_identity "$([[ $outcome == move-tmp ]] && echo "$tmp" || echo "$dst")"
+      _rnm_identity "$([[ $outcome == move-tmp ]] && echo "$tmpp" || echo "$dstp")"
       ident=$_RNM_IDENT
       if [[ $ident != "$ino" ]] && ((FORCE == 0)); then
         std::log::error "identity changed, not restoring: $(std::term::show "$dst")"
@@ -633,6 +655,8 @@ _rnm_rollback()
           std::term::safe shown_dst "$dst"
           std::term::safe shown_src "$src"
           printf '[restore] %s -> %s\n' "$shown_dst" "$shown_src"
+          _RNM_DRY_FROM+=("$src")
+          _RNM_DRY_TO+=("$([[ $outcome == move-tmp ]] && echo "$tmp" || echo "$dst")")
           restored=$((restored + 1))
           continue
         fi

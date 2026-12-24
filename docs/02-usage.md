@@ -45,7 +45,7 @@ The files are [TOML 1.1](https://toml.io), read by a built-in parser (no Python 
 | Key | Tools | Default | Meaning |
 | --- | --- | --- | --- |
 | `core.log` | run, mnn, rnm | `true` | Write a daily log file. `--no-log` turns it off for one run. |
-| `core.log_retention` | mnn | `14` | Days of logs to keep; older ones are deleted. |
+| `core.log_retention` | mnn, rnm | `14` | Days of logs to keep; older ones are deleted. |
 | `core.color` | mnn, rnm, hop | `"auto"` | `auto`, `always` or `never`. `--color` and `NO_COLOR` win over it. |
 | `core.on_error` | run, mnn | `"continue"` | `continue` or `stop` when one of several parallel commands fails. |
 
