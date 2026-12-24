@@ -361,6 +361,7 @@ eu_check_deps()
 
 eu_lock()
 {
+  [ -z "$EU_LOCK" ] || return 0
   eu_act mkdir -p -- "$EU_BASE"
   [ "$EU_DRY_RUN" = 1 ] && return 0
   [ ! -L "$EU_BASE" ] || eu_die "refusing a symlinked install directory: $EU_BASE"
@@ -447,8 +448,10 @@ eu_switch_current()
     return 0
   fi
   ln -s "versions/$v" "$EU_BASE/.current.$$" || eu_die "cannot create $EU_BASE/current"
-  if ! mv -Tf -- "$EU_BASE/.current.$$" "$EU_BASE/current" 2> /dev/null; then
-    # shortcut: BSD mv has no -T, so current is briefly missing between rm and mv.
+  mv -Tf -- "$EU_BASE/.current.$$" "$EU_BASE/current" 2> /dev/null \
+    || mv -hf -- "$EU_BASE/.current.$$" "$EU_BASE/current" 2> /dev/null || true
+  if [ -L "$EU_BASE/.current.$$" ]; then
+    # shortcut: OpenBSD mv has neither -T nor -h, so current is briefly missing between rm and mv.
     rm -f -- "$EU_BASE/current"
     mv -f -- "$EU_BASE/.current.$$" "$EU_BASE/current" || eu_die "cannot switch $EU_BASE/current"
   fi
@@ -636,11 +639,14 @@ eu_do_uninstall()
   if [ -d "$EU_BASE/backup" ]; then
     eu_warn "kept files moved aside earlier in $EU_BASE/backup"
   else
-    [ "$EU_DRY_RUN" = 1 ] || {
+    if [ "$EU_DRY_RUN" = 1 ]; then
+      eu_act rmdir -- "$EU_BASE"
+    else
       rmdir -- "$EU_LOCK" && EU_LOCK=
-    }
-    eu_act rmdir -- "$EU_BASE"
-    [ "$EU_DRY_RUN" = 1 ] || rmdir -- "$EU_PREFIX/share" 2> /dev/null || true
+      # Another installer may take the lock between the two rmdirs; its directory stays.
+      rmdir -- "$EU_BASE" 2> /dev/null || eu_warn "another installer started; kept $EU_BASE"
+      rmdir -- "$EU_PREFIX/share" 2> /dev/null || true
+    fi
   fi
   eu_log "removed easyutils ${v:-}"
 }
@@ -659,6 +665,8 @@ eu_do_purge()
     esac
   fi
   if [ -x "$EU_BASE/current/bin/mnn" ] && [ "$EU_SYSTEM" != 1 ]; then
+    # Lock first so a purge that meets a running installer keeps its schedules.
+    eu_lock
     eu_act "$EU_BASE/current/bin/mnn" schedule remove > /dev/null 2>&1 || true
   fi
   eu_do_uninstall

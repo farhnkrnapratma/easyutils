@@ -16,6 +16,7 @@ All notable changes are listed here. The project follows [Semantic Versioning](h
 
 ### Fixed
 
+- The installer: `purge` takes the install lock before it removes `mnn` schedules, so a purge that meets a running install stops without changing anything. `uninstall` no longer fails when another install starts as it finishes. On FreeBSD, NetBSD and macOS the switch to a new version is atomic, as on Linux.
 - `mnn`: `notify.backend = "notify-send"` is accepted again, and `notify.backend`, `notify.app_name`, `notify.icon` and `notify.expire_timeout_ms` in `mnn.toml` now take effect. `NOTIFY_BACKEND` still overrides the backend for one run.
 - `rnm` deletes its logs older than `core.log_retention` days, as `mnn` does.
 - `rnm --rollback -n` no longer reports false conflicts for files inside renamed directories.

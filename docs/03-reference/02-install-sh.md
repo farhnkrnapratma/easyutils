@@ -62,6 +62,7 @@ The installed copy is at `~/.local/share/easyutils/current/install.sh`; the tool
 | `add …/bin to PATH, for example: export PATH="…/bin:$PATH"` | Your shell cannot find the tools yet; add the line to your startup file. |
 | `removed easyutils VERSION` | `uninstall` or `purge` removed the tools. |
 | `removed easyutils configuration, state and cache` | `purge` removed your files too. |
+| `another installer started; kept DIR` | `uninstall` finished as another install began; that install keeps `DIR`. |
 
 ## Errors
 
@@ -75,6 +76,7 @@ The installed copy is at `~/.local/share/easyutils/current/install.sh`; the tool
 | `the signing key has expired; download a newer installer` | 1 | Get the current `install.sh`. |
 | `PATH exists and is not from easyutils; move it away or use --force` | 1 | Move the file, or add `--force`. |
 | `easyutils VERSION failed its self-test; kept PREVIOUS` | 1 | The previous version is still active. Report the problem. |
+| `another installer is running (remove DIR/.lock if not)` | 1 | Wait for the other install, update, uninstall or purge to finish. If none is running, remove the `.lock` folder. |
 | `--system needs root; run it with sudo` | 1 | Run with `sudo`. |
 | `refusing to install into a user prefix as root; use --system` | 1 | Run as your own user, or use `--system`. |
 | `DIR is not owned by root; a system install would trust its owner` | 1 | Fix the ownership of the folder under `/usr/local`. |
