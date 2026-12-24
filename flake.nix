@@ -75,7 +75,6 @@
           run = only "run";
           mnn = only "mnn";
           rnm = only "rnm";
-          audit = only "audit";
           hop = only "hop";
         }
       );

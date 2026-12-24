@@ -1,7 +1,0 @@
-#compdef audit
-_arguments -s \
-  '(-a --audit-only -n --dry-run)'{-a,--audit-only,-n,--dry-run}'[report problems; change nothing]' \
-  '--no-color[disable colour]' \
-  '(-V --version)'{-V,--version}'[print the version]' \
-  '(-h --help)'{-h,--help}'[show help]' \
-  '1:directory:_directories'
