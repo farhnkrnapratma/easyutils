@@ -61,7 +61,7 @@ sums()
   done)
 }
 
-# Release the tree version straight from the tree, and a v1.0.1 / broken v1.0.2 derived from it.
+# Release the tree version straight from the tree, and a v0.1.0-alpha.2 / broken v0.1.0-alpha.3 derived from it.
 mkdir -p "$WORK/www/v$EU_VERSION"
 "$ROOT/scripts/dist.sh" "$WORK/www/v$EU_VERSION" > /dev/null || exit 1
 sign "$WORK/www/v$EU_VERSION"
@@ -82,8 +82,8 @@ derive()
   sums "$dir"
   sign "$dir"
 }
-derive "$EU_VERSION" 1.0.1
-derive "$EU_VERSION" 1.0.2 broken
+derive "$EU_VERSION" 0.1.0-alpha.2
+derive "$EU_VERSION" 0.1.0-alpha.3 broken
 
 printf 'v%s\n' "$EU_VERSION" > "$WORK/www/latest"
 (cd -- "$WORK/www" && exec python3 -u -m http.server 0 --bind 127.0.0.1 > "$WORK/server.log" 2>&1) &
@@ -123,10 +123,10 @@ assert_contains "signature ok" "$(cat "$WORK/out")" "the signature is checked"
 inst
 assert_contains "already installed" "$(cat "$WORK/out")" "a second install is a no-op"
 
-printf 'v1.0.1\n' > "$WORK/www/latest"
+printf 'v0.1.0-alpha.2\n' > "$WORK/www/latest"
 inst update
 assert_eq 0 "$?" "update succeeds"
-assert_eq "run (easyutils) 1.0.1" "$("$PREFIX/bin/run" -V 2> /dev/null)" "update installs 1.0.1"
+assert_eq "run (easyutils) 0.1.0-alpha.2" "$("$PREFIX/bin/run" -V 2> /dev/null)" "update installs 0.1.0-alpha.2"
 assert_eq "run rnm" "$(cat "$BASE/TOOLS")" "update keeps the selection"
 assert_true "the previous version is kept" test -d "$BASE/versions/$EU_VERSION"
 
@@ -151,8 +151,8 @@ assert_contains "-hf" "$(cat "$WORK/bsd-mv.log")" "a BSD mv swaps current with -
 assert_eq "versions/$EU_VERSION" "$(readlink "$BASE/current")" "a BSD mv points current at the new version"
 set -- "$BASE"/.current.*
 assert_false "a BSD mv leaves no temporary link" test -e "$1"
-inst --version v1.0.1
-assert_eq "run (easyutils) 1.0.1" "$("$PREFIX/bin/run" -V 2> /dev/null)" "switching back to 1.0.1 works"
+inst --version v0.1.0-alpha.2
+assert_eq "run (easyutils) 0.1.0-alpha.2" "$("$PREFIX/bin/run" -V 2> /dev/null)" "switching back to 0.1.0-alpha.2 works"
 
 mkdir -p "$WORK/watch"
 for cmd in mv rm; do
@@ -176,36 +176,36 @@ assert_eq "" "$(cat "$WORK/watch.log")" "current and the tool links never go mis
 inst version
 assert_contains "$EU_VERSION (" "$(cat "$WORK/out")" "a same-version reinstall still reports the plain version"
 assert_false "a same-version reinstall drops the old copy" test -d "$BASE/versions/$EU_VERSION"
-inst --version v1.0.1
-assert_eq "run (easyutils) 1.0.1" "$("$PREFIX/bin/run" -V 2> /dev/null)" "switching back to 1.0.1 after a reinstall works"
+inst --version v0.1.0-alpha.2
+assert_eq "run (easyutils) 0.1.0-alpha.2" "$("$PREFIX/bin/run" -V 2> /dev/null)" "switching back to 0.1.0-alpha.2 after a reinstall works"
 
 printf 'v%s\n' "$EU_VERSION" > "$WORK/www/latest"
 inst update
 assert_eq 1 "$?" "update refuses a latest that is older than the installed version"
 assert_contains "older than the installed" "$(cat "$WORK/out")" "the downgrade refusal is explained"
-printf 'v1.0.1\n' > "$WORK/www/latest"
+printf 'v0.1.0-alpha.2\n' > "$WORK/www/latest"
 
-inst --version v1.0.2
+inst --version v0.1.0-alpha.3
 assert_eq 1 "$?" "a release that fails its self-test is refused"
-assert_eq "run (easyutils) 1.0.1" "$("$PREFIX/bin/run" -V 2> /dev/null)" "a failed self-test rolls back to 1.0.1"
+assert_eq "run (easyutils) 0.1.0-alpha.2" "$("$PREFIX/bin/run" -V 2> /dev/null)" "a failed self-test rolls back to 0.1.0-alpha.2"
 
-cp -- "$WORK/www/v1.0.1/easyutils-1.0.1.tar.gz" "$WORK/good.tar.gz"
-printf 'x' >> "$WORK/www/v1.0.1/easyutils-1.0.1.tar.gz"
-inst --version v1.0.1 --force
+cp -- "$WORK/www/v0.1.0-alpha.2/easyutils-0.1.0-alpha.2.tar.gz" "$WORK/good.tar.gz"
+printf 'x' >> "$WORK/www/v0.1.0-alpha.2/easyutils-0.1.0-alpha.2.tar.gz"
+inst --version v0.1.0-alpha.2 --force
 assert_eq 1 "$?" "a tampered archive is refused"
 assert_contains "checksum mismatch" "$(cat "$WORK/out")" "the refusal names the checksum"
-cp -- "$WORK/good.tar.gz" "$WORK/www/v1.0.1/easyutils-1.0.1.tar.gz"
+cp -- "$WORK/good.tar.gz" "$WORK/www/v0.1.0-alpha.2/easyutils-0.1.0-alpha.2.tar.gz"
 
-sign "$WORK/www/v1.0.1" "$WORK/evil"
-inst --version v1.0.1 --force
+sign "$WORK/www/v0.1.0-alpha.2" "$WORK/evil"
+inst --version v0.1.0-alpha.2 --force
 assert_eq 1 "$?" "a signature from another key is refused"
 assert_contains "bad signature" "$(cat "$WORK/out")" "the refusal names the signature"
-sign "$WORK/www/v1.0.1"
+sign "$WORK/www/v0.1.0-alpha.2"
 
-rm -f -- "$WORK/www/v1.0.1/"*.asc
-inst --version v1.0.1 --force
+rm -f -- "$WORK/www/v0.1.0-alpha.2/"*.asc
+inst --version v0.1.0-alpha.2 --force
 assert_eq 1 "$?" "a missing signature is refused when gpg is available"
-sign "$WORK/www/v1.0.1"
+sign "$WORK/www/v0.1.0-alpha.2"
 
 mkdir -p "$WORK/nogpg"
 IFS=: read -r -a path_dirs <<< "$PATH"
@@ -215,24 +215,24 @@ for dir in "${path_dirs[@]}"; do
     [[ -x $cmd && ! -d $cmd && $name != gpg* && ! -e $WORK/nogpg/$name ]] && ln -s "$cmd" "$WORK/nogpg/$name"
   done
 done
-PATH=$WORK/nogpg "$WORK/nogpg/bash" "$INSTALLER" --version v1.0.1 --force --verify-signature --prefix "$PREFIX" > "$WORK/out" 2>&1
+PATH=$WORK/nogpg "$WORK/nogpg/bash" "$INSTALLER" --version v0.1.0-alpha.2 --force --verify-signature --prefix "$PREFIX" > "$WORK/out" 2>&1
 assert_eq 1 "$?" "--verify-signature fails without gpg"
-PATH=$WORK/nogpg "$WORK/nogpg/bash" "$INSTALLER" --version v1.0.1 --force --prefix "$PREFIX" > "$WORK/out" 2>&1
+PATH=$WORK/nogpg "$WORK/nogpg/bash" "$INSTALLER" --version v0.1.0-alpha.2 --force --prefix "$PREFIX" > "$WORK/out" 2>&1
 assert_eq 0 "$?" "without gpg the checksum alone is accepted"
 assert_contains "checking checksums only" "$(cat "$WORK/out")" "missing gpg is reported"
 
-inst --exclude hop,mnn --version v1.0.1
+inst --exclude hop,mnn --version v0.1.0-alpha.2
 assert_eq 0 "$?" "changing the selection reinstalls"
 assert_eq "run rnm" "$(cat "$BASE/TOOLS")" "--exclude records the remaining tools"
-inst --only mnn,run --version v1.0.1
+inst --only mnn,run --version v0.1.0-alpha.2
 assert_true "a newly selected tool is linked" test -L "$PREFIX/bin/mnn"
 assert_false "a deselected tool is unlinked" test -e "$PREFIX/bin/rnm"
 printf 'audit mnn run\n' > "$BASE/TOOLS"
-inst --version v1.0.1
+inst --version v0.1.0-alpha.2
 assert_eq 0 "$?" "an update with a saved tool that is no longer shipped succeeds"
 assert_eq "mnn run" "$(cat "$BASE/TOOLS")" "a tool that is no longer shipped drops out of the selection"
 printf 'audit\n' > "$BASE/TOOLS"
-inst --version v1.0.1
+inst --version v0.1.0-alpha.2
 assert_eq 2 "$?" "a selection with no shipped tool left asks for --only"
 printf 'mnn run\n' > "$BASE/TOOLS"
 
@@ -241,13 +241,13 @@ assert_eq 2 "$?" "an unknown tool is a usage error"
 inst --only run --exclude mnn
 assert_eq 2 "$?" "--only and --exclude cannot be combined"
 
-inst --only run,mnn --version v1.0.1
+inst --only run,mnn --version v0.1.0-alpha.2
 rm -f -- "$PREFIX/bin/run"
 printf 'mine\n' > "$PREFIX/bin/run"
-inst --only run --version v1.0.1
+inst --only run --version v0.1.0-alpha.2
 assert_eq 1 "$?" "a foreign file at a link path is not replaced"
 assert_eq mine "$(cat "$PREFIX/bin/run")" "the foreign file is untouched"
-inst --only run --version v1.0.1 --force
+inst --only run --version v0.1.0-alpha.2 --force
 assert_eq 0 "$?" "--force moves the foreign file aside"
 assert_eq mine "$(cat "$BASE/backup/run")" "the foreign file is kept in backup/"
 assert_true "run is linked again" test -L "$PREFIX/bin/run"
@@ -276,14 +276,14 @@ for last; do :; done
 case \$last in */.lock) mkdir "\$last" ;; esac
 RMDIR
 chmod +x "$WORK/race/rmdir"
-inst --only run --version v1.0.1
+inst --only run --version v0.1.0-alpha.2
 PATH=$WORK/race:$PATH inst uninstall
 assert_eq 0 "$?" "uninstall succeeds when another installer takes the lock as it finishes"
 assert_contains "another installer started" "$(cat "$WORK/out")" "uninstall reports the other installer"
 assert_true "uninstall leaves the other installer's lock alone" test -d "$BASE/.lock"
 rmdir "$BASE/.lock" "$BASE"
 
-inst --only run --version v1.0.1
+inst --only run --version v0.1.0-alpha.2
 if setsid --help 2>&1 | grep -q -- --wait; then
   setsid -w "$BASH" "$INSTALLER" purge --prefix "$PREFIX" < /dev/null > "$WORK/out" 2>&1
   assert_eq 1 "$?" "purge without a terminal needs -y"
