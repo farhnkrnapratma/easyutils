@@ -574,16 +574,24 @@ eu_hints()
   fi
 }
 
-# Versions are zero-based; the 1.x line came first and sorts below every 0.x.
 eu_older()
 {
   printf '%s %s\n' "$1" "$2" | awk '
     function key(v, a, n, r) {
       n = split(v, a, /[.-]/)
       r = n < 5 ? 3 : a[4] == "alpha" ? 0 : a[4] == "beta" ? 1 : 2
-      return sprintf("%d%09d%09d%09d%d%09d", a[1] == 0, a[1], a[2], a[3], r, n < 5 ? 0 : a[5])
+      return sprintf("%09d%09d%09d%d%09d", a[1], a[2], a[3], r, n < 5 ? 0 : a[5])
     }
     { exit !(key($1) < key($2)) }'
+}
+
+# The withdrawn 1.0.0 line came before 0.x, so update may replace it with any release.
+eu_withdrawn()
+{
+  case $1 in
+    1.0.0 | 1.0.0-rc.1 | 1.0.0-rc.2) return 0 ;;
+  esac
+  return 1
 }
 
 eu_check_system_prefix()
@@ -627,7 +635,7 @@ eu_do_install()
           eu_log "easyutils $v is already the latest"
           return 0
         fi
-        if [ -n "$current" ] && eu_older "$v" "$current"; then
+        if [ -n "$current" ] && ! eu_withdrawn "$current" && eu_older "$v" "$current"; then
           eu_die "the latest release $v is older than the installed $current; pass --version to downgrade"
         fi
       fi

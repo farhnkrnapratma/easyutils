@@ -266,8 +266,17 @@ printf 'v%s\n' "$EU_VERSION" > "$WORK/www/latest"
 inst update
 assert_eq 0 "$?" "update moves a 1.0.0 install to the latest 0.x release"
 assert_eq "run (easyutils) $EU_VERSION" "$("$PREFIX/bin/run" -V 2> /dev/null)" "update installs $EU_VERSION over 1.0.0"
-[[ $(cat "$WORK/out") != *older* ]]
-assert_eq 0 "$?" "update over 1.0.0 does not report a downgrade"
+out=$(cat "$WORK/out")
+assert_eq "$out" "${out//older/}" "update over 1.0.0 does not report a downgrade"
+
+derive "$EU_VERSION" 1.1.0
+printf 'v1.1.0\n' > "$WORK/www/latest"
+inst update
+assert_eq 0 "$?" "update moves a 0.x install to a later 1.x release"
+assert_eq "run (easyutils) 1.1.0" "$("$PREFIX/bin/run" -V 2> /dev/null)" "update installs 1.1.0 over $EU_VERSION"
+printf 'v%s\n' "$EU_VERSION" > "$WORK/www/latest"
+inst update
+assert_eq 1 "$?" "update refuses to go back from 1.1.0 to $EU_VERSION"
 
 mkdir -p "$XDG_CONFIG_HOME/easyutils" "$XDG_STATE_HOME/easyutils/run"
 printf 'schema = 1\n' > "$XDG_CONFIG_HOME/easyutils/run.toml"
