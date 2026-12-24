@@ -1,70 +1,74 @@
 # easyutils
 
-[![CircleCI](https://dl.circleci.com/status-badge/img/circleci/stZqvYiNAK17m5zy7ERCb/ADg4SCZYVCtFWS3bb9hYan/tree/main.svg?style=svg)](https://dl.circleci.com/status-badge/redirect/circleci/stZqvYiNAK17m5zy7ERCb/ADg4SCZYVCtFWS3bb9hYan/tree/main) [![Release](https://img.shields.io/github/v/release/farhnkrnapratma/easyutils?sort=semver)](https://github.com/farhnkrnapratma/easyutils/releases) [![Conventional Commits](https://img.shields.io/badge/Conventional_Commits-1.0.0-fe5196?logo=conventionalcommits&logoColor=white)](https://www.conventionalcommits.org) [![Built with Nix](https://img.shields.io/badge/built_with-Nix-5277C3?logo=nixos&logoColor=white)](https://nixos.org) ![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)
+Four small command-line tools for everyday chores on Linux, macOS and the BSDs, for anyone who lives in a terminal: project commands, package updates, file renaming and shell switching, in plain Bash with nothing else to install.
 
-Four small command-line tools for everyday chores on Linux, macOS and the BSDs. They are plain Bash, so they need no runtime to install, and they all share one library, so their flags, config files and exit codes work the same way.
+[![CircleCI](https://dl.circleci.com/status-badge/img/circleci/stZqvYiNAK17m5zy7ERCb/ADg4SCZYVCtFWS3bb9hYan/tree/main.svg?style=svg)](https://dl.circleci.com/status-badge/redirect/circleci/stZqvYiNAK17m5zy7ERCb/ADg4SCZYVCtFWS3bb9hYan/tree/main) [![Release](https://img.shields.io/github/v/release/farhnkrnapratma/easyutils?sort=semver&include_prereleases)](https://github.com/farhnkrnapratma/easyutils/releases) [![Built with Nix](https://img.shields.io/badge/built_with-Nix-5277C3?logo=nixos&logoColor=white)](https://nixos.org) ![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)
 
-| Tool | Use it when you want to… | Guide |
-| --- | --- | --- |
-| `run` | give a project short commands (`run test`, `run dev`) that work from any subdirectory, and run several at once | [docs/03-run.md](docs/03-run.md) |
-| `mnn` | update every package manager on the machine with one command, or on a schedule: 34 are built in, from dnf and apt to brew, flatpak, cargo, uv and npm | [docs/04-mnn.md](docs/04-mnn.md) |
-| `rnm` | rename a messy folder (`My Report (Final).docx`) to one style (`my-report-final.docx`), and undo it if you change your mind | [docs/05-rnm.md](docs/05-rnm.md) |
-| `hop` | switch between shells from a menu, and get the same function keys, startup check and help screen in bash, zsh, fish, nushell, elvish, xonsh, PowerShell and tcsh | [docs/06-hop.md](docs/06-hop.md) |
+| Tool | What it does |
+| --- | --- |
+| `run` | Gives a project short commands (`run test`, `run dev`) that work from any subfolder, and runs several at once. |
+| `mnn` | Updates every package manager on the machine, from dnf and apt to flatpak, brew, cargo, uv and npm, with one command or on a schedule. |
+| `rnm` | Renames a messy folder to one style (`My Report (Final).docx` → `my-report-final.docx`), and undoes it if you change your mind. |
+| `hop` | Gives bash, zsh, fish, nushell, elvish, xonsh, PowerShell and tcsh the same function keys, a shell menu and a startup check. |
 
-## Install
+## Example
+
+Preview how `rnm` would tidy a folder:
+
+```sh
+rnm -n ~/tree
+```
+
+Output:
+
+```text
+INFO  rnm: scanning ~/tree
+[rename] ~/tree/Holiday Photos/IMG 0001.JPG -> ~/tree/Holiday Photos/img-0001.jpg
+[rename] ~/tree/My Report (Final).docx -> ~/tree/my-report-final.docx
+[rename] ~/tree/notes_2024.TXT -> ~/tree/notes-2024.txt
+[rename] ~/tree/Holiday Photos -> ~/tree/holiday-photos
+INFO  rnm: dry run: 4 rename(s) planned, nothing changed
+```
+
+Run it without `-n` to apply the plan, and `rnm --rollback` to put every name back.
+
+## Quick start
+
+You need bash 4.4 or newer (on macOS, `brew install bash` first).
 
 ```sh
 curl -fsSL https://sh.fkp.my.id/easyutils/install.sh | bash
+run -V                       # run (easyutils) 0.1.0-alpha.1
+mkdir demo && cd demo
+run --init && run hello      # a project command, from a starter run.toml
+mnn -n                       # preview updates for every package manager
 ```
 
-This installs all four tools into `~/.local` and verifies the release first (checksums and, if `gpg` is installed, the signature). You need bash 4.4 or newer; on macOS, `brew install bash` first. To install only some tools, use other releases or system-wide installs, read before you run, or install with Nix, see [docs/01-install.md](docs/01-install.md).
+The installer verifies the release (checksums, and the signature when `gpg` is installed) and installs into `~/.local`. [Install easyutils](docs/01-getting-started/01-install.md) explains each step.
 
-Check that it worked:
+## Features
 
-```console
-$ run -V
-run (easyutils) 1.0.0
-```
-
-If the command is not found, add `~/.local/bin` to your `PATH` (the installer tells you how).
-
-## A one-minute tour
-
-```sh
-# run: create a starter run.toml, list its targets, run one
-cd ~/my-project && run --init && run && run hello
-
-# mnn: see what would be updated, then update everything
-mnn -n
-mnn
-
-# rnm: preview kebab-case names for a folder, apply them, undo
-rnm -n ~/Downloads
-rnm ~/Downloads
-rnm --rollback
-
-# hop: add the integration to ~/.bashrc, then press F5 in a new terminal
-echo 'eval "$(hop init bash)"' >> ~/.bashrc
-```
-
-Every tool answers `-h` (help), `-V` (version) and `-n` (dry run: show what would happen, change nothing), and has a manual page: `man run`, `man mnn`, `man rnm`, `man hop`, and `man easyutils` for what they share.
+- **Nothing to install but Bash.** No Python, Node or compiled runtime; works on Linux, macOS and the BSDs.
+- **Same flags everywhere.** `-n` is always a dry run, `-h` help, `-V` version, in every tool.
+- **Look before you change.** Every tool can show its full plan first, and changes nothing until you say so.
+- **Undo for renames.** `rnm` journals every run, and can roll it back even after a crash.
+- **Safe by default.** `run` asks before running a project's commands, no tool runs as root, and installs are signed and checked.
+- **One keyboard in every shell.** `hop` binds the same keys in eight shells, in emacs and vi modes.
+- **Updates on a timer.** `mnn` schedules package updates, `git pull` and `rsync` backups, with notifications.
 
 ## Documentation
 
-| Page | What is in it |
-| --- | --- |
-| [Install, update and uninstall](docs/01-install.md) | Installer options, verification, picking tools, updating, removing, Nix, shell completions |
-| [Shared conventions](docs/02-usage.md) | The flags, config files, logs, exit codes and safety rules all tools share |
-| [run](docs/03-run.md) | `run.toml` format, targets, parallel runs, variables, trust, recipes |
-| [mnn](docs/04-mnn.md) | Targets, dry runs, parallel updates, schedules and jobs, snapshots and rollback, notifications |
-| [rnm](docs/05-rnm.md) | Case styles, filters, the plan, journals, rollback, history |
-| [hop](docs/06-hop.md) | Shell integration for eight shells, the menu, key bindings, the startup check, the guide |
-| [Troubleshooting and FAQ](docs/07-faq.md) | Common errors and how to fix them |
+The [documentation index](docs/README.md) lists every page. The main sections:
 
-## Contributing
+- [Getting started](docs/README.md#getting-started): install, then try each tool once.
+- [Guides](docs/README.md#guides): one task per page, for each tool.
+- [Reference](docs/README.md#reference): every option, setting and error.
+- [Explanation](docs/README.md#explanation): how and why the tools work as they do.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Report security issues privately as described in [SECURITY.md](SECURITY.md).
+Each tool also has a manual page: `man run`, `man mnn`, `man rnm`, `man hop` and `man easyutils`.
 
-## License
+## Contributing, security and license
 
-Dual-licensed under [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), at your option.
+- Contributing: see [CONTRIBUTING.md](CONTRIBUTING.md).
+- Security: report problems privately as described in [SECURITY.md](SECURITY.md).
+- License: dual-licensed under [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), at your option.
