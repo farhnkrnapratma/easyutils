@@ -7,6 +7,7 @@ All notable changes are listed here. The project follows [Semantic Versioning](h
 ### Removed
 
 - **Breaking:** `audit` is removed. Its permission report was too narrow to keep in the suite; `find DIR -perm /022` and `chmod` cover it. Updating an install that included it drops it from the installed tool list and removes its links; `--only audit` is now an unknown tool.
+- `mnn`: the `notify.on_start` and `notify.on_interactive` settings are removed. They were accepted but never did anything; a configuration that still sets them is refused as an unknown setting (exit 78).
 
 ### Changed
 

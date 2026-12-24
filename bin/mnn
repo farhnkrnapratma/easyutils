@@ -112,8 +112,6 @@ std::config::define schedule.persistent bool true
 std::config::define notify.enable bool true
 std::config::define notify.on_success bool true
 std::config::define notify.on_failure bool true
-std::config::define notify.on_start bool false
-std::config::define notify.on_interactive bool false
 std::config::define notify.backend enum auto auto notify-send dbus kdialog osascript termux none
 std::config::define notify.expire_timeout_ms int 8000
 std::config::define notify.app_name string mnn

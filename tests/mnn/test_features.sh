@@ -157,4 +157,11 @@ assert_contains "notify-send --app-name=mytest --urgency=low --expire-time=1234 
 NOTIFY_BACKEND=kdialog bash "$MNN" -n notify test > "$WORK/notify.out" 2>&1
 assert_contains "kdialog --title" "$(cat "$WORK/notify.out")" "NOTIFY_BACKEND overrides notify.backend"
 
+for key in on_start on_interactive; do
+  printf 'schema = 1\n\n[notify]\n%s = true\n' "$key" > "$WORK/cfg/easyutils/mnn.toml"
+  bash "$MNN" -n notify test > "$WORK/notify.out" 2>&1
+  assert_eq 78 "$?" "the removed notify.$key key is refused"
+  assert_contains "unknown setting 'notify.$key'" "$(cat "$WORK/notify.out")" "the refusal names notify.$key"
+done
+
 test_finish
