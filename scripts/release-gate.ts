@@ -77,8 +77,8 @@ function git(...args: string[]): string {
   return r.stdout.trim();
 }
 
-function main(): string[] {
-  const args = process.argv.slice(2);
+export function main(argv: string[] = process.argv.slice(2)): string[] {
+  const args = [...argv];
   const notesAt = args.indexOf("--notes");
   const notesPath = notesAt >= 0 ? args.splice(notesAt, 2)[1] : undefined;
   const tag = args[0] ?? process.env.CIRCLE_TAG ?? "";
