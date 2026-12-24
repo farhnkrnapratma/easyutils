@@ -242,9 +242,7 @@ When a job finishes, `mnn` sends a desktop notification. It uses the first of th
 enable = true
 on_success = true
 on_failure = true
-on_start = false          # also notify when a job starts
-on_interactive = false    # also notify for runs you start yourself
-backend = "auto"          # or dbus, kdialog, osascript, termux, none
+backend = "auto"          # or notify-send, dbus, kdialog, osascript, termux, none
 expire_timeout_ms = 8000
 app_name = "mnn"
 icon = "software-update-available"

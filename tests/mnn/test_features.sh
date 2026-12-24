@@ -142,4 +142,19 @@ assert_contains "uv end" "$(cat "$WORK/stop.log")" "the step in progress finishe
 assert_false "no new step starts after a stop request" grep -q "bun ran" "$WORK/stop.log"
 assert_contains "stop requested" "$(cat "$WORK/stop.out")" "the stop is reported"
 
+cat > "$WORK/cfg/easyutils/mnn.toml" << TOML
+schema = 1
+
+[notify]
+backend = "notify-send"
+app_name = "mytest"
+icon = "myicon"
+expire_timeout_ms = 1234
+TOML
+NOTIFY_BACKEND='' bash "$MNN" -n notify test > "$WORK/notify.out" 2>&1
+assert_eq 0 "$?" "notify.backend = notify-send is accepted"
+assert_contains "notify-send --app-name=mytest --urgency=low --expire-time=1234 --icon=myicon" "$(cat "$WORK/notify.out")" "the notify settings in mnn.toml are applied"
+NOTIFY_BACKEND=kdialog bash "$MNN" -n notify test > "$WORK/notify.out" 2>&1
+assert_contains "kdialog --title" "$(cat "$WORK/notify.out")" "NOTIFY_BACKEND overrides notify.backend"
+
 test_finish
