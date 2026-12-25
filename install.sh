@@ -162,7 +162,7 @@ eu_select_tools()
 eu_normalize_version()
 {
   local v=${1#v}
-  printf '%s' "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$' || eu_die "invalid version: $1"
+  printf '%s' "$v" | grep -Eq '^0\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$' || eu_die "invalid version: $1"
   printf '%s' "$v"
 }
 

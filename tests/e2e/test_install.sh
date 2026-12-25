@@ -266,29 +266,38 @@ assert_false "a truncated installer installs nothing" test -e "$WORK/truncated"
 HOME=$WORK/home "$PREFIX/bin/run" --self-update > "$WORK/out" 2>&1
 assert_contains "already the latest" "$(cat "$WORK/out")" "run --self-update goes through the installed installer"
 
-derive "$EU_VERSION" 1.0.0
-inst --only run,rnm --version v1.0.0 --force
-assert_eq "run (easyutils) 1.0.0" "$("$PREFIX/bin/run" -V 2> /dev/null)" "a 1.0.0 release installs"
+# Releases are 0.x only, so a legacy 1.x install is made by hand from the installed tree.
+legacy()
+{
+  local from
+  from=$(readlink "$BASE/current")
+  rm -rf -- "$BASE/versions/$1"
+  cp -R -- "$BASE/$from" "$BASE/versions/$1"
+  sed -i "s/^EASYUTILS_VERSION=.*/EASYUTILS_VERSION=$1/" "$BASE/versions/$1/lib/std/version.sh"
+  ln -sfn "versions/$1" "$BASE/current"
+}
+
+inst --version v1.0.0
+assert_eq 1 "$?" "a 1.x version cannot be requested"
+assert_contains "invalid version" "$(cat "$WORK/out")" "the 1.x refusal names the version"
+printf 'v1.0.0\n' > "$WORK/www/latest"
+inst update
+assert_eq 1 "$?" "a latest that names a 1.x version is refused"
 printf 'v%s\n' "$EU_VERSION" > "$WORK/www/latest"
+
+legacy 1.0.0
+assert_eq "run (easyutils) 1.0.0" "$("$PREFIX/bin/run" -V 2> /dev/null)" "a legacy 1.0.0 install is in place"
 inst update
 assert_eq 0 "$?" "update moves a 1.0.0 install to the latest 0.x release"
 assert_eq "run (easyutils) $EU_VERSION" "$("$PREFIX/bin/run" -V 2> /dev/null)" "update installs $EU_VERSION over 1.0.0"
 out=$(cat "$WORK/out")
 assert_eq "$out" "${out//older/}" "update over 1.0.0 does not report a downgrade"
 
-derive "$EU_VERSION" 1.1.0
-inst --only run,rnm --version v1.1.0 --force
-assert_eq "run (easyutils) 1.1.0" "$("$PREFIX/bin/run" -V 2> /dev/null)" "a legacy 1.1.0 release installs"
+legacy 1.1.0
+assert_eq "run (easyutils) 1.1.0" "$("$PREFIX/bin/run" -V 2> /dev/null)" "a legacy 1.1.0 install is in place"
 inst update
 assert_eq 0 "$?" "update replaces a legacy 1.1.0 install with the latest 0.x release"
 assert_eq "run (easyutils) $EU_VERSION" "$("$PREFIX/bin/run" -V 2> /dev/null)" "update installs $EU_VERSION over 1.1.0"
-
-inst --only run,rnm --version v1.0.0 --force
-printf 'v1.0.0\n' > "$WORK/www/latest"
-inst update
-assert_eq 0 "$?" "update over a legacy 1.0.0 succeeds even when latest names 1.0.0"
-out=$(cat "$WORK/out")
-assert_eq "$out" "${out//already the latest/}" "update never calls a legacy 1.0.0 install the latest"
 
 mkdir -p "$XDG_CONFIG_HOME/easyutils" "$XDG_STATE_HOME/easyutils/run"
 printf 'schema = 1\n' > "$XDG_CONFIG_HOME/easyutils/run.toml"

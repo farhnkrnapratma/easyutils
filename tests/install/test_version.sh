@@ -22,10 +22,10 @@ valid()
   (eu_normalize_version "$1" > /dev/null 2>&1)
 }
 
-for v in 0.1.0-alpha.1 v0.1.0-beta.2 0.1.0-rc.10 0.1.0 1.0.0; do
+for v in 0.1.0-alpha.1 v0.1.0-beta.2 0.1.0-rc.10 0.1.0 0.10.0; do
   assert_true "$v is a valid version" valid "$v"
 done
-for v in 0.1.0-alpha 0.1.0-dev.1 0.1.0-alpha1 0.1 latest; do
+for v in 0.1.0-alpha 0.1.0-dev.1 0.1.0-alpha1 0.1 latest 1.0.0 v1.0.0-rc.1 1.2.3; do
   assert_false "$v is refused" valid "$v"
 done
 assert_eq 0.1.0-alpha.1 "$(eu_normalize_version v0.1.0-alpha.1)" "the leading v is dropped"

@@ -25,7 +25,7 @@ The installed copy is at `~/.local/share/easyutils/current/install.sh`; the tool
 
 | Option | Argument | Default | Description | Example |
 | --- | --- | --- | --- | --- |
-| `--version VERSION` | `vX.Y.Z[-alpha.N\|-beta.N\|-rc.N]` | latest | Install this release instead of the latest. | `--version v0.1.0-alpha.1` |
+| `--version VERSION` | `v0.Y.Z[-alpha.N\|-beta.N\|-rc.N]` | latest | Install this release instead of the latest. | `--version v0.1.0-alpha.1` |
 | `--only TOOL[,TOOL]` | `run`, `mnn`, `rnm`, `hop` | all | Install only these tools. Remembered for later updates. | `--only run,rnm` |
 | `--exclude TOOL[,TOOL]` | same | none | Install every tool except these. | `--exclude mnn` |
 | `--prefix DIR` | absolute path | `~/.local` | Install under `DIR`. | `--prefix /opt/eu` |
@@ -69,7 +69,7 @@ The installed copy is at `~/.local/share/easyutils/current/install.sh`; the tool
 | Error | Exit | Fix |
 | --- | --- | --- |
 | `unknown tool: NAME (see install.sh --help)` | 2 | Use `run`, `mnn`, `rnm` or `hop`. |
-| `invalid version: VALUE` | 1 | Use a release name such as `v0.1.0-alpha.1`. |
+| `invalid version: VALUE` | 1 | Use a release name such as `v0.1.0-alpha.1`; every release is 0.x. |
 | `easyutils needs bash 4.4 or newer (macOS: brew install bash)` | 1 | The tools need bash 4.4; install it first. |
 | `checksum mismatch for FILE (SUMS)` | 1 | The download is damaged or changed. Try again; report it if it repeats. |
 | `bad signature on SUMS` | 1 | The checksum file is not signed by the release key. Do not install; report it. |
