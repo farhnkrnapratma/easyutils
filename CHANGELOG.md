@@ -11,12 +11,13 @@ All notable changes are listed here. The project follows [Semantic Versioning](h
 
 ### Changed
 
-- `mnn`: `mnn.jobs` defaults to 4, as `mnn` without a configuration file always did. A configuration file without `jobs` used to allow 16 targets at once with `-P`.
+- `mnn -P` starts every target at once by default. `mnn.jobs` and `-j` default to `0`, which means no limit; set either to cap how many targets run together. Targets that need `sudo` still run one at a time. Before, the limit was 4 without a configuration file and 16 with one that left out `jobs`.
 - `hop init` adds about 35 ms to shell startup instead of about 400 ms: the configuration is no longer parsed twice per shell, helpers no longer fork per key, and the startup check runs inside `hop init` instead of a second `hop` process. If you save the output of `hop init` to a file instead of evaluating it, the startup check no longer runs from that file; nushell's documented setup keeps it.
 - Every tool caches its validated configuration in `$XDG_STATE_HOME/easyutils/<tool>/config.cache`, keyed on the file's text, the settings schema and the version. A missing, unsafe or corrupt cache is ignored; delete the file to clear it.
 
 ### Fixed
 
+- `mnn -j N` takes effect. The configuration's `mnn.jobs` (or its default) used to replace it, so `-j` never changed anything. A negative `mnn.jobs` is now refused (exit 78) instead of starting no target at all.
 - The installer: `purge` takes the install lock before it removes `mnn` schedules, so a purge that meets a running install stops without changing anything. `uninstall` no longer fails when another install starts as it finishes. An update or a same-version `--force` reinstall replaces each link in one rename instead of removing every link first, and a reinstall puts the new copy in its own folder, so `current` and the tool links never go missing while it runs. On FreeBSD, NetBSD and macOS these renames are atomic, as on Linux.
 - `mnn -P` runs targets that need `sudo` one at a time, as documented. They used to share the parallel queue, so two system package managers could compete for the same lock or password prompt.
 - `MNN_CFG_*` and `RNM_CFG_*` variables take effect without a configuration file, and `MNN_CFG_*` now also sets `core.log`, `mnn.parallel`, `mnn.verbose` and `mnn.quiet`.

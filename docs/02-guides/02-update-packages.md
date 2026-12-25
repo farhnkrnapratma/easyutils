@@ -150,7 +150,7 @@ User-level targets can run at the same time:
 mnn -P
 ```
 
-Targets that need `sudo` still run one at a time, because system package managers share locks and a password prompt needs the terminal to itself. At a terminal, each parallel target gets its own progress row. `-j N` limits how many run at once (4 by default).
+Targets that need `sudo` still run one at a time, because system package managers share locks and a password prompt needs the terminal to itself. At a terminal, each parallel target gets its own progress row. Every target starts at once; `-j N` or `jobs = N` under `[mnn]` limits how many run together.
 
 ## Step 6 (optional): Add an updater of your own
 
