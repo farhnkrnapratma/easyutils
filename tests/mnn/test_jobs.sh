@@ -95,6 +95,14 @@ year_now=$(date +%Y)
 mnn::schedule::next_due yearly "$(date +%s)" 0 0 0 ""
 assert_eq "$(date -d "$((year_now + 1))-01-01 00:00:00" +%s)" "$_SCH_NEXT" "yearly jobs resolve to next January"
 
+cat "$WORK/valid.toml" > "$WORK/cfg/easyutils/mnn.toml"
+sed -i 's/^enable = true$/enable = true\nbackend = "systemd"\nlevel = "system"/' "$WORK/cfg/easyutils/mnn.toml"
+run schedule render
+assert_contains "# MNN scheduler (systemd, system)" "$(cat "$WORK/out")" "schedule.backend and schedule.level come from the config"
+run schedule render --backend cron
+assert_contains "# mnn:updates" "$(cat "$WORK/out")" "--backend wins over schedule.backend"
+cp "$WORK/valid.toml" "$WORK/cfg/easyutils/mnn.toml"
+
 run schedule render --backend launchd
 assert_eq 0 "$?" "launchd render succeeds"
 assert_contains "<string>--scheduler</string>" "$(cat "$WORK/out")" "launchd runs the scheduler loop"

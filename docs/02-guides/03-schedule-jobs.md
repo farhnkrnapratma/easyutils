@@ -5,7 +5,7 @@ This guide sets up `mnn` jobs that run on a timer: package updates, a `git pull`
 ## Before you start
 
 - You have done [Update your package managers with mnn](02-update-packages.md), or at least know which targets you want to update.
-- Your system has a scheduler `mnn` supports: systemd (most Linux systems), cron, launchd (macOS), runit, dinit, OpenRC, SysVinit, or Windows Task Scheduler. `mnn` picks the right one by itself.
+- Your system has a scheduler `mnn` supports: systemd (most Linux systems), cron, launchd (macOS), runit, dinit, OpenRC, SysVinit, or Windows Task Scheduler. `mnn` picks the right one by itself, except Windows Task Scheduler: pass `--backend schtasks` or set `backend = "schtasks"` under `[schedule]`.
 - For the backup job: `rsync`, and a destination you can reach without a password (for example an SSH key).
 
 ## Step 1: Describe the jobs
@@ -14,9 +14,6 @@ A **job** is one thing to do on a timer. There are three kinds: `mnn` (update ta
 
 ```toml
 schema = 1
-
-[schedule]
-enable = true
 
 [[job]]
 name = "updates"

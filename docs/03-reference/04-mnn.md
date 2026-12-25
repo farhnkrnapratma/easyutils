@@ -18,8 +18,8 @@ mnn [OPTIONS] notify test
 | `-n`, `--dry-run` | none | off | Show each step that would run. Read-only checks still run, as you and never with `sudo`. No lock, log or state is written. | `mnn -n` |
 | `-v`, `--verbose` | none | off | Show the package managers' output on screen (it is always in the log). | `mnn -v uv` |
 | `-q`, `--quiet` | none | off | Print only errors and the summary. | `mnn -q` |
-| `-P`, `--parallel` | none | off | Run user-level targets at the same time. System targets still run one by one. | `mnn -P` |
-| `-j`, `--jobs N` | integer | `16` | How many targets run at once with `--parallel`. | `mnn -P -j 4` |
+| `-P`, `--parallel` | none | off | Run targets at the same time. Targets that need `sudo` run one at a time, next to the others. | `mnn -P` |
+| `-j`, `--jobs N` | integer | `4` | How many targets run at once with `--parallel`. | `mnn -P -j 8` |
 | `--skip NAME` | target names | none | Leave targets out. Repeat it, or separate names with commas. | `mnn --skip snap,npm` |
 | `--list-targets` | none | | List every target and whether it is available, with the reason. | `mnn --list-targets` |
 | `--config FILE` | path | `~/.config/easyutils/mnn.toml` | Read settings from `FILE`. | `mnn --config ./mnn.toml -n` |
@@ -98,7 +98,7 @@ on_error = "continue"
 [mnn]
 targets = ["auto"]
 parallel = false
-jobs = 16
+jobs = 4
 elevate = "auto"
 
 [mnn.target.cargo]
@@ -115,16 +115,16 @@ timeout = "2h"
 | `core.on_error` | string | `"continue"` | `stop` ends the run after the first failed target. | `on_error = "stop"` |
 | `mnn.targets` | list of strings | `["auto"]` | Targets updated when none are given on the command line. | `targets = ["dnf", "flatpak", "uv"]` |
 | `mnn.parallel` | boolean | `false` | Same as `-P`. | `parallel = true` |
-| `mnn.jobs` | integer | `16` | Same as `-j`. | `jobs = 4` |
+| `mnn.jobs` | integer | `4` | Same as `-j`. | `jobs = 8` |
 | `mnn.elevate` | string | `"auto"` | `auto` uses `sudo` or `doas` at a terminal; `never` skips system targets. | `elevate = "never"` |
 | `mnn.verbose` | boolean | `false` | Same as `-v`. | `verbose = true` |
 | `mnn.quiet` | boolean | `false` | Same as `-q`. | `quiet = true` |
 | `mnn.target.NAME.enabled` | boolean | `true` | `false` leaves `NAME` out of `auto`. | `[mnn.target.snap]` `enabled = false` |
-| `mnn.target.NAME.args` | list of strings | `[]` | Extra arguments for `NAME`'s command. | `args = ["--locked"]` |
+| `mnn.target.NAME.args` | list of strings | `[]` | Extra arguments added to the end of each of `NAME`'s update commands. | `args = ["--locked"]` |
 | `mnn.target.NAME.timeout` | duration | `"2h"` | Time limit per step: seconds, or a duration such as `30min` or `6h`. `0` turns it off. | `timeout = "6h"` |
 | `mnn.custom` | array of tables | none | Your own targets; see below. | |
 
-The command line wins over the file. `MNN_CFG_<KEY>` environment variables win over the file too, for example `MNN_CFG_MNN_PARALLEL=true`.
+The command line wins over the file. `MNN_CFG_<KEY>` environment variables win over the file too, and work without one, for example `MNN_CFG_MNN_PARALLEL=true`.
 
 ### Custom targets
 
@@ -135,19 +135,19 @@ detect = "mytool"
 command = ["mytool", "self-update"]
 ```
 
-| Key | Type | Default | Description |
-| --- | --- | --- | --- |
-| `name` | string | required | Target name. Must not match a built-in target. |
-| `detect` | string | `name` | Command that must exist for the target to be available. |
-| `command` | list of strings | required | Command and arguments, run as given without a shell, as you (never elevated). |
+| Key | Type | Default | Description | Example |
+| --- | --- | --- | --- | --- |
+| `name` | string | required | Target name: lowercase letters, digits, `-` and `_`. Must not match a built-in target. | `name = "mytool"` |
+| `detect` | string | `name` | Command that must exist for the target to be available. | `detect = "mytool"` |
+| `command` | list of strings | required | Command and arguments, run as given without a shell, as you (never elevated). | `command = ["mytool", "self-update"]` |
 
 ## Schedule settings
 
 | Key | Type | Default | Description | Example |
 | --- | --- | --- | --- | --- |
-| `schedule.enable` | boolean | `false` | Turn jobs on. | `enable = true` |
-| `schedule.backend` | string | `"auto"` | `auto`, `systemd`, `cron`, `runit`, `openrc`, `dinit`, `sysvinit`, `launchd`, `schtasks`. | `backend = "cron"` |
-| `schedule.level` | string | `"user"` | `user` or `system`. | `level = "system"` |
+| `schedule.enable` | boolean | `false` | Accepted so older files still load; it changes nothing. Jobs run once `mnn schedule install` has set them up. | |
+| `schedule.backend` | string | `"auto"` | `auto`, `systemd`, `cron`, `runit`, `openrc`, `dinit`, `sysvinit`, `launchd`, `schtasks`. `auto` never picks `schtasks`. `--backend` wins. | `backend = "cron"` |
+| `schedule.level` | string | `"user"` | `user` or `system`. `--level` wins. | `level = "system"` |
 | `schedule.randomized_delay_sec` | duration | `"10min"` | Spread start times by up to this much. | `randomized_delay_sec = "30min"` |
 | `schedule.fixed_random_delay` | boolean | `true` | Use the same random delay every time. | `fixed_random_delay = false` |
 | `schedule.persistent` | boolean | `true` | Catch up on a run missed while the machine was off. | `persistent = false` |
@@ -211,7 +211,7 @@ A value that cannot be translated for the chosen backend is rejected before anyt
 | `notify.enable` | boolean | `true` | Send notifications when jobs finish. | `enable = false` |
 | `notify.on_success` | boolean | `true` | Notify about successful jobs. | `on_success = false` |
 | `notify.on_failure` | boolean | `true` | Notify about failed jobs. | |
-| `notify.backend` | string | `"auto"` | `auto`, `notify-send`, `dbus`, `kdialog`, `osascript`, `termux` or `none`. `auto` picks the first that works, in that order. | `backend = "kdialog"` |
+| `notify.backend` | string | `"auto"` | `auto`, `notify-send`, `dbus`, `kdialog`, `osascript`, `termux` or `none`. `auto` picks `osascript` on macOS and `termux` on Termux, otherwise the first of `notify-send`, `dbus` and `kdialog` that is installed, else `none`. | `backend = "kdialog"` |
 | `notify.expire_timeout_ms` | integer | `8000` | How long the notification stays, in milliseconds. | `expire_timeout_ms = 15000` |
 | `notify.app_name` | string | `"mnn"` | Application name shown with the notification. | `app_name = "updates"` |
 | `notify.icon` | string | `"software-update-available"` | Icon name or path. | `icon = "dialog-information"` |
@@ -222,7 +222,7 @@ The `NOTIFY_BACKEND` environment variable forces a backend for one run, for exam
 
 Before each target runs for real, `mnn` saves the list of installed packages for the managers that can list them: brew, npm and pnpm (global), uv tools, pipx, cargo, rustup toolchains and user flatpaks. Each run gets a folder `~/.local/state/easyutils/mnn/snapshots/YYYYMMDD-HHMMSS-PID/`; the 20 most recent are kept. Dry runs save nothing.
 
-`mnn rollback [RUN]` compares the newest snapshot (or `RUN`) with what is installed now, and prints the commands that reinstall each changed npm, uv, pipx or cargo package at its earlier version. It installs nothing. brew, flatpak and rustup cannot pin versions, so they are listed for you to restore by hand.
+`mnn rollback [RUN]` compares the newest snapshot (or `RUN`) with what is installed now, and prints the commands that reinstall each changed npm, pnpm, uv, pipx or cargo package at its earlier version. It installs nothing. brew, flatpak and rustup cannot pin versions, so they are listed for you to restore by hand.
 
 ## Stopping
 

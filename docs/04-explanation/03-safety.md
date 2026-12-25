@@ -51,7 +51,7 @@ For a system-wide install, it also refuses folders under `/usr/local` that are l
 
 ## Untrusted text on your terminal
 
-File names, command lines and other programs' output can contain control characters that change your terminal (move the cursor, rewrite the title, hide text). Every tool escapes them before showing them, so a crafted file name shows up as `\e[…` or `$'…'` instead of acting on your terminal.
+File names, command lines and other programs' output can contain control characters that change your terminal (move the cursor, rewrite the title, hide text). Every tool escapes them before showing them, so a crafted file name shows up quoted, such as `$'\E[…'`, instead of acting on your terminal. In log messages each control character becomes `?`.
 
 ## Next steps
 

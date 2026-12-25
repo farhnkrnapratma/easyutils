@@ -122,8 +122,13 @@ testing in development: lint
 
 Arguments only work when exactly one command runs. With a group, `run` refuses:
 
+```sh
+run verify extra
+```
+
+Output:
+
 ```text
-$ run verify extra
 ERROR run: Extra arguments only apply to a single command; 'verify' runs 2
 ```
 
@@ -183,8 +188,13 @@ Each output line starts with its target's name. The commands really run at the s
 
 When a command fails, `run` tells you which, and exits with its status. With a target `broken` whose command is `echo failing; exit 3`:
 
+```sh
+run lint broken
+```
+
+Output:
+
 ```text
-$ run lint broken
 INFO  run: Running lint broken in parallel; Ctrl+C stops all
 lint   | $ echo lint ok
 lint   | lint ok
@@ -199,8 +209,13 @@ broken | exited with status 3
 
 Without a terminal, `run` cannot ask you to trust the file, so it refuses:
 
+```sh
+run test < /dev/null
+```
+
+Output:
+
 ```text
-$ run test < /dev/null
 ERROR run: ~/my-project/run.toml is not trusted yet. Review it with run --list, then run it once in a terminal, or add --trust.
 ```
 

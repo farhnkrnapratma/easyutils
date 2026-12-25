@@ -82,7 +82,7 @@ The integration defines `switch-shell`, binds the keys in emacs and vi modes, an
 
 ## Settings
 
-`~/.config/easyutils/hop.toml`. `hop --gen-config` writes a 46-line file with a comment for each setting.
+`~/.config/easyutils/hop.toml`. `hop --gen-config` writes a 46-line file with comments that explain its sections and main settings.
 
 | Key | Type | Default | Description | Example |
 | --- | --- | --- | --- | --- |

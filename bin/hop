@@ -67,7 +67,7 @@ Options:
   -c, --gen-config     write a default configuration file
       --color WHEN     auto, always or never
       --no-color       same as --color never
-      --no-log         accepted for consistency; hop keeps no logs
+      --no-log         accepted for consistency; hop keeps no logs (alias: --disable-log)
   -n, --dry-run        with --gen-config or --self-*, show what would happen
       --self-update    update easyutils to the latest release
       --self-uninstall remove easyutils (keeps configuration)
@@ -109,7 +109,7 @@ _hop_parse_args()
         esac
         ;;
       --no-color) STD_COLOR_MODE=never ;;
-      --no-log) ;;
+      --no-log | --disable-log) ;;
       -n | --dry-run) STD_DRY_RUN=1 ;;
       -c | --gen-config) std::cli::set_action gen-config ;;
       --self-update) std::cli::set_action self-update ;;

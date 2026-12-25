@@ -39,16 +39,18 @@ Show command output on the terminal. Output is always appended to the log.
 Print only errors and the final summary.
 .TP
 .BR \-P ", " \-\-parallel
-Run user-level targets concurrently, bounded by
+Run targets concurrently, bounded by
 .BR \-\-jobs .
-Every user-level target starts at once, up to the limit of
+Targets start at once, up to the limit of
 .BR \-\-jobs ,
-and each row shows its own progress. Elevated targets run one after another,
-because a password prompt needs the terminal.
+and each row shows its own progress. Targets that need elevation run one at a
+time, next to the others, because system package managers share locks and a
+password prompt needs the terminal.
 .TP
 .BR \-j ", " \-\-jobs " " \fIN\fR
 Maximum concurrent targets with
-.BR \-\-parallel .
+.BR \-\-parallel
+(default 4).
 .TP
 .BI \-\-skip " NAME"
 Leave out a target from the selection, for example
@@ -100,6 +102,10 @@ service.
 Scheduler backend for
 .BR schedule :
 .BR auto ", " systemd ", " cron ", " runit ", " openrc ", " dinit ", " sysvinit ", " launchd ", " schtasks .
+Wins over
+.BR schedule.backend .
+.B auto
+never picks schtasks.
 .TP
 .BI \-\-root " DIR"
 Stage system-level scheduler files under
@@ -111,7 +117,8 @@ or to install them later with root privileges.
 .B user
 (default) or
 .B system
-for systemd units.
+for systemd units. Wins over
+.BR schedule.level .
 .TP
 .BR \-V ", " \-\-version
 Print the version.
@@ -182,7 +189,7 @@ on_error = "continue"
 [mnn]
 targets = ["auto"]
 parallel = false
-jobs = 16
+jobs = 4
 elevate = "auto"
 
 [mnn.target.cargo]
@@ -228,7 +235,6 @@ shows the last run of each job.
 .PP
 .nf
 [schedule]
-enable = true
 randomized_delay_sec = "10min"
 fixed_random_delay = true
 persistent = true
