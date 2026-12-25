@@ -4,7 +4,7 @@ All notable changes are listed here, newest first. The format follows [Keep a Ch
 
 ## [Unreleased]
 
-## [0.1.0-alpha.1] - 2026-12-25
+## [0.1.0-alpha.1] - 2027-01-02
 
 First release of easyutils: four command-line tools for everyday chores on Linux, macOS and the BSDs, written in plain Bash 4.4+ on one shared library.
 
