@@ -188,4 +188,17 @@ describe("release gate on a real repository", () => {
     tag("v0.1.0-alpha.1", "2026-12-25T10:00:00+07:00");
     expect(main(["v0.1.0-alpha.1"])).toEqual(["CHANGELOG.md section for 0.1.0-alpha.1 is empty"]);
   });
+
+  test.serial("picks the newest of several earlier releases", () => {
+    repo(
+      section("0.1.0-alpha.3", "2026-12-27") +
+        section("0.1.0-alpha.2", "2026-12-26") +
+        section("0.1.0-alpha.1", "2026-12-25"),
+    );
+    tag("v0.1.0-alpha.2", "2026-12-26T10:00:00+07:00");
+    tag("v0.1.0-alpha.1", "2026-12-25T10:00:00+07:00");
+    commit("feat: next");
+    tag("v0.1.0-alpha.3", "2026-12-27T10:00:00+07:00");
+    expect(main(["v0.1.0-alpha.3"])).toEqual([]);
+  });
 });

@@ -77,56 +77,65 @@ function git(...args: string[]): string {
   return r.stdout.trim();
 }
 
-export function main(argv: string[] = process.argv.slice(2)): string[] {
-  const args = [...argv];
-  const notesAt = args.indexOf("--notes");
-  const notesPath = notesAt >= 0 ? args.splice(notesAt, 2)[1] : undefined;
-  const tag = args[0] ?? process.env.CIRCLE_TAG ?? "";
+const tagMeta = (ref: string) =>
+  git("for-each-ref", "--format=%(taggerdate:unix)%00%(contents:subject)", `refs/tags/${ref}`).split("\0");
+
+function checkSignature(tag: string): string[] {
   const errors: string[] = [];
-
-  const version = parseVersion(tag);
-  if (!version || !tag.startsWith("v")) return [`${tag || "(no tag)"}: not a v0.y.z[-alpha|beta|rc.N] tag`];
-
   if (git("cat-file", "-t", tag) !== "tag") errors.push(`${tag} is a lightweight tag; use git tag -s`);
   if (existsSync("KEYS")) spawnSync("gpg", ["--batch", "--quiet", "--import", "KEYS"], { stdio: "ignore" });
   else errors.push("KEYS (the public signing key) is missing from the repository");
   if (spawnSync("git", ["verify-tag", tag], { stdio: "ignore" }).status !== 0)
     errors.push(`${tag} has no good signature from a key in KEYS`);
+  return errors;
+}
 
-  const meta = (ref: string) =>
-    git("for-each-ref", "--format=%(taggerdate:unix)%00%(contents:subject)", `refs/tags/${ref}`).split("\0");
-  const [when, subject] = meta(tag);
-  const day = jakartaDate(Number(when));
-
-  const releases = git("tag", "--list", "v0.*")
+function previousRelease(tag: string): { t: string; v: Version } | undefined {
+  return git("tag", "--list", "v0.*")
     .split("\n")
     .flatMap((t) => {
       const v = parseVersion(t);
       return v && t !== tag ? [{ t, v }] : [];
     })
-    .sort((a, b) => compare(a.v, b.v));
-  const prev = releases.at(-1);
+    .sort((a, b) => compare(a.v, b.v))
+    .at(-1);
+}
 
-  if (!prev) {
-    if (format(version) !== "0.1.0-alpha.1") errors.push(`the first release must be v0.1.0-alpha.1, not ${tag}`);
-  } else {
-    if (compare(version, prev.v) <= 0) errors.push(`${tag} is not newer than ${prev.t}`);
-    else if (!isNextStep(prev.v, version)) errors.push(`${tag} is more than one step after ${prev.t}`);
-    const prevDay = jakartaDate(Number(meta(prev.t)[0]));
-    const hotfix = isHotfix(subject, git("log", "-1", "--format=%B", `${tag}^{commit}`));
-    if (prevDay >= day && !hotfix)
-      errors.push(`${tag} (${day}) must be on a later day than ${prev.t} (${prevDay}), Asia/Jakarta; hotfixes are exempt`);
-  }
+function checkOrder(tag: string, version: Version, day: string, subject: string): string[] {
+  const prev = previousRelease(tag);
+  if (!prev)
+    return format(version) === "0.1.0-alpha.1" ? [] : [`the first release must be v0.1.0-alpha.1, not ${tag}`];
+  const errors: string[] = [];
+  if (compare(version, prev.v) <= 0) errors.push(`${tag} is not newer than ${prev.t}`);
+  else if (!isNextStep(prev.v, version)) errors.push(`${tag} is more than one step after ${prev.t}`);
+  const prevDay = jakartaDate(Number(tagMeta(prev.t)[0]));
+  const hotfix = isHotfix(subject, git("log", "-1", "--format=%B", `${tag}^{commit}`));
+  if (prevDay >= day && !hotfix)
+    errors.push(`${tag} (${day}) must be on a later day than ${prev.t} (${prevDay}), Asia/Jakarta; hotfixes are exempt`);
+  return errors;
+}
 
+function checkChangelog(version: Version, day: string, notesPath?: string): string[] {
   const changelog = existsSync("CHANGELOG.md") ? readFileSync("CHANGELOG.md", "utf8") : "";
   const section = changelogSection(changelog, format(version));
-  if (!section) errors.push(`CHANGELOG.md has no "## [${format(version)}] - ${day}" section`);
-  else {
-    if (section.date !== day) errors.push(`CHANGELOG.md dates ${format(version)} ${section.date}, the tag is ${day}`);
-    if (!section.body) errors.push(`CHANGELOG.md section for ${format(version)} is empty`);
-    if (notesPath) writeFileSync(notesPath, `${section.body}\n`);
-  }
+  if (!section) return [`CHANGELOG.md has no "## [${format(version)}] - ${day}" section`];
+  const errors: string[] = [];
+  if (section.date !== day) errors.push(`CHANGELOG.md dates ${format(version)} ${section.date}, the tag is ${day}`);
+  if (!section.body) errors.push(`CHANGELOG.md section for ${format(version)} is empty`);
+  if (notesPath) writeFileSync(notesPath, `${section.body}\n`);
   return errors;
+}
+
+export function main(argv: string[] = process.argv.slice(2)): string[] {
+  const args = [...argv];
+  const notesAt = args.indexOf("--notes");
+  const notesPath = notesAt >= 0 ? args.splice(notesAt, 2)[1] : undefined;
+  const tag = args[0] ?? process.env.CIRCLE_TAG ?? "";
+  const version = parseVersion(tag);
+  if (!version || !tag.startsWith("v")) return [`${tag || "(no tag)"}: not a v0.y.z[-alpha|beta|rc.N] tag`];
+  const [when, subject] = tagMeta(tag);
+  const day = jakartaDate(Number(when));
+  return [...checkSignature(tag), ...checkOrder(tag, version, day, subject), ...checkChangelog(version, day, notesPath)];
 }
 
 if (import.meta.main) {
