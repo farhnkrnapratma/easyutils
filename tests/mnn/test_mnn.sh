@@ -98,6 +98,17 @@ assert_eq "bun upgrade" "$(sed -n 2p "$WORK/calls.log")" "bun step runs with the
 assert_eq 0 "$(find "$XDG_STATE_HOME/easyutils/mnn" -name 'mnn-*.log' 2> /dev/null | wc -l)" "disabled log writes no log file"
 snap_uv=$(find "$XDG_STATE_HOME/easyutils/mnn/snapshots" -name uv.txt 2> /dev/null | head -1)
 assert_true "a real run records the uv snapshot" test -n "$snap_uv"
+
+assert_false "no mnn.toml exists yet" test -e "$XDG_CONFIG_HOME/easyutils/mnn.toml"
+MNN_CFG_CORE_LOG=false run_mnn uv
+assert_eq 0 "$?" "a run with MNN_CFG_CORE_LOG and no config file succeeds"
+assert_eq 0 "$(find "$XDG_STATE_HOME/easyutils/mnn" -name 'mnn-*.log' 2> /dev/null | wc -l)" "MNN_CFG_* applies without a config file"
+
+printf 'schema = 1\n[mnn.target.uv]\nargs = ["--extra", "two words"]\n' > "$WORK/args.toml"
+rm -f -- "$WORK/calls.log"
+run_mnn --disable-log --config "$WORK/args.toml" uv
+assert_eq 0 "$?" "a run with target args succeeds"
+assert_eq "uv tool upgrade --all --extra two words" "$(cat "$WORK/calls.log")" "mnn.target.NAME.args is appended to the target's command"
 assert_contains "snapshot-marker" "$(cat "$snap_uv" 2> /dev/null)" "the snapshot holds the list output"
 assert_eq 0 "$(find "$XDG_STATE_HOME/easyutils/mnn/snapshots" -name '*.tmp' 2> /dev/null | wc -l)" "no temporary snapshot file is left behind"
 assert_eq "snapshot-marker tool" "$(cat "$snap_uv")" "snapshot content is the list output, not the step"
@@ -300,7 +311,7 @@ case "$*" in
   "install-update -l")
     printf 'Package Installed Latest Needs update\ncargo-update v1 v1 %s\n' "$([ "${CARGO_HAS_UPDATE:-0}" = 1 ] && printf Yes || printf No)"
     ;;
-  "install-update -a") printf 'cargo %s\n' "$*" >> "$CALLS_LOG" ;;
+  "install-update -a"*) printf 'cargo %s\n' "$*" >> "$CALLS_LOG" ;;
 esac
 exit 0
 EOF
@@ -393,6 +404,30 @@ run_mnn --disable-log --parallel flatpak
 assert_eq 0 "$?" "parallel Flatpak skips unavailable system elevation"
 assert_contains "skipping system-scoped step" "$(cat "$WORK/out")" "parallel Flatpak never prompts for missing elevation"
 assert_eq "flatpak remote-ls --user --updates --columns=application" "$(cat "$WORK/calls.log")" "parallel Flatpak runs only the user-scope precheck"
+
+bash -c '
+  work=$1
+  eval "$(sed -n "/^_mnn_uses_sudo()$/,/^}$/p; /^_mnn_run_parallel()$/,/^}$/p" "$2/bin/mnn")"
+  declare -A MNN_SCOPE=([u1]=user [u2]=user [u3]=user [s1]=sudo [s2]=sudo [s3]=sudo)
+  SELECTED=(s1 u1 s2 u2 s3 u3) MNN_JOBS=4 MNN_STOP=0 MNN_STATE_DIR=$work/par-state SKIPPED_TARGETS=()
+  _mnn_target_steps() { return 1; }
+  _mnn_progress_set() { :; }
+  _mnn_done_text() { _MNN_DONE_TEXT="$1 $2"; }
+  _mnn_record() { printf "ran %s\n" "$1" >> "$work/par.log"; }
+  _mnn_run_target()
+  {
+    if [[ ${MNN_SCOPE[$1]} == sudo ]]; then
+      mkdir "$work/sudo.busy" 2> /dev/null || printf "overlap %s\n" "$1" >> "$work/par.log"
+      sleep 0.3
+      rmdir "$work/sudo.busy" 2> /dev/null
+    else
+      sleep 0.3
+    fi
+  }
+  _mnn_run_parallel
+' _ "$WORK" "$ROOT" > "$WORK/par.out" 2>&1
+assert_eq 6 "$(grep -c '^ran ' "$WORK/par.log")" "a parallel run finishes every target"
+assert_false "a parallel run never runs two sudo targets at once" grep -q '^overlap' "$WORK/par.log"
 
 printf 'targets = ["uv"]\nverbose = true\nparallel = false\ndisable-log = true\n' > "$WORK/legacy.toml"
 run_mnn --config "$WORK/legacy.toml" --list-targets

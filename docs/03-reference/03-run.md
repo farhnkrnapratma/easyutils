@@ -95,7 +95,7 @@ default = ["lint", "test"]       # a group: run verify runs both in parallel
 | Rule | Detail |
 | --- | --- |
 | Form | A table, `[name]`. |
-| Names and keys | `a-z`, `0-9`, `-`, `_`. |
+| Names and keys | `A-Z`, `a-z`, `0-9`, `-`, `_`. |
 | `default` | Required. The command `run NAME` runs, or a list (a group). |
 | Other keys | More commands, run as `run NAME.KEY`. |
 | Commands | TOML strings, run by bash (`$BASH -c`): pipes, `&&`, globs and `$VARIABLES` work. Prefer single-quoted literal strings, `'like this'`. |

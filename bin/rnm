@@ -179,18 +179,22 @@ _rnm_parse_args()
 _rnm_load_config()
 {
   local value
-  std::config::load_file "$RNM_CONFIG" || return 0
+  # A missing file still lets RNM_CFG_* variables and the defaults apply.
+  std::config::load_file "$RNM_CONFIG" || true
   std::config::get value rnm.case
   RNM_STYLE=$value
   std::config::list_get RNM_EXCLUDE rnm.filter.exclude
   std::config::list_get RNM_INCLUDE rnm.filter.include
   std::config::get RNM_KEEP rnm.history.keep
   std::config::get RNM_ON_ERROR core.on_error
-  if std::config::has_file_value core.log; then
+  if std::config::has_value core.log; then
     std::config::get value core.log
     if [[ $value == true ]]; then RNM_LOG_ENABLED=1; else RNM_LOG_ENABLED=0; fi
   fi
   std::config::get RNM_LOG_RETENTION core.log_retention
+  if [[ $STD_COLOR_MODE == auto ]]; then
+    std::config::get STD_COLOR_MODE core.color
+  fi
 }
 
 _rnm_normalize_style()

@@ -12,6 +12,7 @@ export extern "hop" [
   --color: string@"nu-complete hop color"
   --no-color
   --no-log
+  --disable-log
   --dry-run(-n)
   --self-update
   --self-uninstall

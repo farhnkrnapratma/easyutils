@@ -24,6 +24,8 @@ out=$(hop -V)
 assert_eq "hop (easyutils) $EU_VERSION" "$out" "-V prints the suite version"
 hop --help > /dev/null
 assert_eq 0 "$?" "--help succeeds"
+hop --disable-log -V > /dev/null 2>&1
+assert_eq 0 "$?" "--disable-log is accepted as an alias of --no-log"
 hop bogus > /dev/null 2>&1
 assert_eq 2 "$?" "an unknown command is a usage error"
 hop init > /dev/null 2>&1

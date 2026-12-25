@@ -150,7 +150,7 @@ User-level targets can run at the same time:
 mnn -P
 ```
 
-System targets still run one after another, because a password prompt needs the terminal to itself. At a terminal, each parallel target gets its own progress row. `-j N` limits how many run at once (16 by default).
+Targets that need `sudo` still run one at a time, because system package managers share locks and a password prompt needs the terminal to itself. At a terminal, each parallel target gets its own progress row. `-j N` limits how many run at once (4 by default).
 
 ## Step 6 (optional): Add an updater of your own
 
@@ -185,7 +185,7 @@ Press Ctrl+C once: the step that is running finishes, so no package manager is s
 
 | Problem | Cause and fix |
 | --- | --- |
-| A target says `not installed`, but the command exists | `mnn` only trusts commands in trusted folders, and a system command must be owned by root and not writable by others. Install it with your package manager, or add it as a [custom target](#step-6-optional-add-an-updater-of-your-own). |
+| A target says `not installed`, but the command exists | `mnn` trusts a system command only in a trusted system folder, owned by root and not writable by group or others. A user command is found on your `PATH` and must be owned by you or root and not writable by group or others. Install it with your package manager, or add it as a [custom target](#step-6-optional-add-an-updater-of-your-own). |
 | `dnf`, `apt` and other system targets are skipped | There is no terminal to type a password (for example in a script), or `elevate = "never"` is set. Run `mnn` in a terminal. |
 | `cargo` is skipped | `mnn` updates crates with `cargo install-update`. Install it once: `cargo install cargo-update`. |
 | A step is stopped after 2 hours | Each step has a time limit. Raise it for targets that build from source, for example `timeout = "6h"` under `[mnn.target.NAME]`. |

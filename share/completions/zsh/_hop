@@ -6,7 +6,7 @@ _arguments -s \
   '(-c --gen-config)'{-c,--gen-config}'[write a default configuration file]' \
   '--color[when to use colour]:when:(auto always never)' \
   '--no-color[disable colour]' \
-  '--no-log[accepted for consistency]' \
+  '(--no-log --disable-log)'{--no-log,--disable-log}'[accepted for consistency]' \
   '(-n --dry-run)'{-n,--dry-run}'[show what would happen]' \
   '--self-update[update easyutils]' \
   '--self-uninstall[remove easyutils]' \

@@ -33,7 +33,7 @@ easyutils: nushell: source ~/.local/share/easyutils/current/share/completions/nu
 What each line means:
 
 1. **downloading**: the release archive and its checksum files come from the project's GitHub releases.
-2. **signature ok**: the checksum file is signed by the release key `440D2C6DF110AF257A97C26507723A92A04788B3`, which is built into the installer. Without `gpg` you see `gpg not found; checking checksums only` instead, and the install goes on.
+2. **signature ok**: the checksum file is signed by the release key `440D2C6DF110AF257A97C26507723A92A04788B3`, which is built into the installer. Without `gpg` you see `easyutils: warning: gpg not found; checking checksums only` instead, and the install goes on.
 3. **checksum ok**: the archive matches the signed checksum. A changed or damaged archive stops the install here.
 4. **installed**: the tools are in `~/.local/share/easyutils/versions/0.1.0-alpha.1/`, with links in `~/.local/bin`, manual pages in `~/.local/share/man/man1` and shell completions in the usual folders. The new version was started once as a self-test before the links were made.
 5. The last two lines are tips for zsh and nushell completions. You can ignore them for now; [shell completions](../02-guides/06-manage-the-install.md#set-up-shell-completions) covers them.

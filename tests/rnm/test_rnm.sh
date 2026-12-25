@@ -112,6 +112,14 @@ assert_contains "my_photo_2024.jpg" "$(cat "$WORK/snake.out")" "--snake-case ove
 bash "$RNM" -n "$WORK" 2> /dev/null
 assert_eq 0 "$?" "dry run on a directory with nothing to rename"
 
+assert_false "no rnm.toml exists yet" test -e "$XDG_CONFIG_HOME/easyutils/rnm.toml"
+RNM_CFG_RNM_CASE=snake bash "$RNM" -n "$T" > "$WORK/env.out" 2>&1
+assert_contains "my_photo_2024.jpg" "$(cat "$WORK/env.out")" "RNM_CFG_* applies without a config file"
+
+printf 'schema = 1\n[core]\ncolor = "always"\n' > "$WORK/color.toml"
+bash "$RNM" --config "$WORK/color.toml" -n "$T" > "$WORK/color.out" 2>&1
+assert_contains $'\e[' "$(cat "$WORK/color.out")" "core.color = always colours rnm output"
+
 build_tree_big()
 {
   rm -rf -- "$T"

@@ -4,13 +4,6 @@ Four small command-line tools for everyday chores on Linux, macOS and the BSDs, 
 
 [![CircleCI](https://dl.circleci.com/status-badge/img/circleci/stZqvYiNAK17m5zy7ERCb/ADg4SCZYVCtFWS3bb9hYan/tree/main.svg?style=svg)](https://dl.circleci.com/status-badge/redirect/circleci/stZqvYiNAK17m5zy7ERCb/ADg4SCZYVCtFWS3bb9hYan/tree/main) [![Release](https://img.shields.io/github/v/release/farhnkrnapratma/easyutils?sort=semver&include_prereleases)](https://github.com/farhnkrnapratma/easyutils/releases) [![Built with Nix](https://img.shields.io/badge/built_with-Nix-5277C3?logo=nixos&logoColor=white)](https://nixos.org) ![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)
 
-| Tool | What it does |
-| --- | --- |
-| `run` | Gives a project short commands (`run test`, `run dev`) that work from any subfolder, and runs several at once. |
-| `mnn` | Updates every package manager on the machine, from dnf and apt to flatpak, brew, cargo, uv and npm, with one command or on a schedule. |
-| `rnm` | Renames a messy folder to one style (`My Report (Final).docx` → `my-report-final.docx`), and undoes it if you change your mind. |
-| `hop` | Gives bash, zsh, fish, nushell, elvish, xonsh, PowerShell and tcsh the same function keys, a shell menu and a startup check. |
-
 ## Example
 
 Preview how `rnm` would tidy a folder:
@@ -47,6 +40,13 @@ mnn -n                       # preview updates for every package manager
 The installer verifies the release (checksums, and the signature when `gpg` is installed) and installs into `~/.local`. [Install easyutils](docs/01-getting-started/01-install.md) explains each step.
 
 ## Features
+
+| Tool | What it does |
+| --- | --- |
+| `run` | Gives a project short commands (`run test`, `run dev`) that work from any subfolder, and runs several at once. |
+| `mnn` | Updates every package manager on the machine, from dnf and apt to flatpak, brew, cargo, uv and npm, with one command or on a schedule. |
+| `rnm` | Renames a messy folder to one style (`My Report (Final).docx` → `my-report-final.docx`), and undoes it if you change your mind. |
+| `hop` | Gives bash, zsh, fish, nushell, elvish, xonsh, PowerShell and tcsh the same function keys, a shell menu and a startup check. |
 
 - **Nothing to install but Bash.** No Python, Node or compiled runtime; works on Linux, macOS and the BSDs.
 - **Same flags everywhere.** `-n` is always a dry run, `-h` help, `-V` version, in every tool.

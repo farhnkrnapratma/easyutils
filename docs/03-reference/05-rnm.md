@@ -64,7 +64,7 @@ INFO  rnm: dry run: 2 rename(s) planned, nothing changed
 - Rollback moves an entry back only when the file at the new name is **the same file** that was renamed: same device and inode. Otherwise it reports a conflict and leaves it, unless `--force`.
 - It works after Ctrl+C, a crash or `kill -9`, because the journal records each step before and after it runs.
 - Running it again is safe; restored entries are counted as `already original`.
-- On case-insensitive filesystems (macOS, Windows), a case-only rename such as `File.txt` to `file.txt` is rolled back only when both names show up in the same folder listing.
+- On case-insensitive filesystems (macOS, Windows), a case-only rename such as `File.txt` to `file.txt` is not rolled back: both names find the same file, so rollback reports `conflict (conflict-both)`. Rename it back by hand.
 
 ## History
 
@@ -119,7 +119,7 @@ keep = 20
 | `rnm.filter.include` | list of globs | `[]` | Names to rename even when they match `exclude`. | `include = [".My Notes"]` |
 | `rnm.history.keep` | integer | `20` | Journals to keep, and so how many runs you can undo. Older ones are deleted after a successful run. | `keep = 100` |
 
-Patterns use shell globs: `*`, `?`, `[abc]`. `RNM_CFG_<KEY>` environment variables override the file, for example `RNM_CFG_RNM_CASE=snake`.
+Patterns use shell globs: `*`, `?`, `[abc]`. `RNM_CFG_<KEY>` environment variables override the file, and work without one, for example `RNM_CFG_RNM_CASE=snake`.
 
 ## Exit status
 

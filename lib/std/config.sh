@@ -249,6 +249,17 @@ std::config::has_file_value()
   [[ -n ${CFG_VAL[$1]+x} ]]
 }
 
+std::config::has_value()
+{
+  local env_name
+  if [[ -n $CFG_ENV_PREFIX ]]; then
+    env_name=${CFG_ENV_PREFIX}_${1//./_}
+    env_name=${env_name^^}
+    [[ -n ${!env_name+x} ]] && return 0
+  fi
+  [[ -n ${CFG_VAL[$1]+x} ]]
+}
+
 std::config::duration_seconds()
 {
   local v=$1 n

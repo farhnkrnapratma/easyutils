@@ -5,7 +5,7 @@ _hop()
   COMPREPLY=()
   cur="${COMP_WORDS[COMP_CWORD]}"
   prev="${COMP_WORDS[COMP_CWORD - 1]}"
-  opts="--current --config -c --gen-config --color --no-color --no-log -n --dry-run --self-update --self-uninstall --self-purge -V --version -h --help"
+  opts="--current --config -c --gen-config --color --no-color --no-log --disable-log -n --dry-run --self-update --self-uninstall --self-purge -V --version -h --help"
   case $prev in
     --current | check | init)
       mapfile -t COMPREPLY < <(compgen -W "$shells" -- "$cur"); return 0

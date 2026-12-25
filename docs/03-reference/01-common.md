@@ -38,7 +38,7 @@ A short option means the same thing in every tool: `-n` is always a dry run, and
 
 The folder is `$XDG_CONFIG_HOME/easyutils/` when `XDG_CONFIG_HOME` is set. Every file is optional: each setting has a default.
 
-**Format.** [TOML 1.1](https://toml.io), read by a built-in parser. Keys are `snake_case`, and every file starts with `schema = 1`.
+**Format.** [TOML 1.1](https://toml.io), read by a built-in parser. Keys are `snake_case`. `schema = 1` at the top is optional; `--gen-config` writes it.
 
 **Checked before use.** An unknown key, a wrong type or a bad value stops the tool with exit status 78 and names the problem:
 
@@ -82,7 +82,7 @@ log_retention = 14
 | `XDG_CONFIG_HOME` | all | Folder that holds `easyutils/` with the configuration (default `~/.config`). Must be an absolute path. | `XDG_CONFIG_HOME=/tmp/cfg rnm -c` |
 | `XDG_STATE_HOME` | all | Folder for logs, journals, state and caches (default `~/.local/state`). Must be an absolute path. | |
 | `NO_COLOR` | all | Any value turns colours off. | `NO_COLOR=1 mnn -n` |
-| `MNN_CFG_<KEY>` | mnn | Overrides a setting; `<KEY>` is the setting's path in upper case with dots turned into underscores. Wins over the file. | `MNN_CFG_MNN_PARALLEL=true mnn` |
+| `MNN_CFG_<KEY>` | mnn | Overrides a setting; `<KEY>` is the setting's path in upper case with dots turned into underscores. Wins over the file, and works without one. | `MNN_CFG_MNN_PARALLEL=true mnn` |
 | `RNM_CFG_<KEY>` | rnm | Same, for `rnm`. | `RNM_CFG_RNM_CASE=snake rnm -n ~/notes` |
 
 `run` and `hop` have their own variables; see the [run](03-run.md) and [hop](06-hop.md) references.
