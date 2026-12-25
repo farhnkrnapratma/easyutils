@@ -133,6 +133,52 @@ assert_true "the previous version is kept" test -d "$BASE/versions/$EU_VERSION"
 inst update
 assert_contains "already the latest" "$(cat "$WORK/out")" "update is a no-op on the latest"
 
+real_mv=$(command -v mv)
+mkdir -p "$WORK/bsd"
+cat > "$WORK/bsd/mv" << MV
+#!/bin/sh
+printf '%s\n' "\$1" >> "$WORK/bsd-mv.log"
+case \$1 in
+  -T*) exit 64 ;;
+  -h*) shift && exec "$real_mv" -Tf "\$@" ;;
+esac
+exec "$real_mv" "\$@"
+MV
+chmod +x "$WORK/bsd/mv"
+PATH=$WORK/bsd:$PATH inst --version "v$EU_VERSION"
+assert_eq 0 "$?" "an install with a BSD mv succeeds"
+assert_contains "-hf" "$(cat "$WORK/bsd-mv.log")" "a BSD mv swaps current with -h"
+assert_eq "versions/$EU_VERSION" "$(readlink "$BASE/current")" "a BSD mv points current at the new version"
+set -- "$BASE"/.current.*
+assert_false "a BSD mv leaves no temporary link" test -e "$1"
+inst --version v1.0.1
+assert_eq "run (easyutils) 1.0.1" "$("$PREFIX/bin/run" -V 2> /dev/null)" "switching back to 1.0.1 works"
+
+mkdir -p "$WORK/watch"
+for cmd in mv rm; do
+  real=$(command -v "$cmd")
+  cat > "$WORK/watch/$cmd" << WATCH
+#!/bin/sh
+"$real" "\$@"
+status=\$?
+[ -d "$BASE/current/bin" ] || echo "current missing after $cmd \$*" >> "$WORK/watch.log"
+[ -e "$PREFIX/bin/run" ] || echo "run link missing after $cmd \$*" >> "$WORK/watch.log"
+exit \$status
+WATCH
+  chmod +x "$WORK/watch/$cmd"
+done
+: > "$WORK/watch.log"
+PATH=$WORK/watch:$PATH inst --version "v$EU_VERSION"
+assert_eq 0 "$?" "an update with watched mv and rm succeeds"
+PATH=$WORK/watch:$PATH inst --version "v$EU_VERSION" --force
+assert_eq 0 "$?" "a same-version --force reinstall succeeds"
+assert_eq "" "$(cat "$WORK/watch.log")" "current and the tool links never go missing during an update or a reinstall"
+inst version
+assert_contains "$EU_VERSION (" "$(cat "$WORK/out")" "a same-version reinstall still reports the plain version"
+assert_false "a same-version reinstall drops the old copy" test -d "$BASE/versions/$EU_VERSION"
+inst --version v1.0.1
+assert_eq "run (easyutils) 1.0.1" "$("$PREFIX/bin/run" -V 2> /dev/null)" "switching back to 1.0.1 after a reinstall works"
+
 printf 'v%s\n' "$EU_VERSION" > "$WORK/www/latest"
 inst update
 assert_eq 1 "$?" "update refuses a latest that is older than the installed version"
@@ -221,6 +267,22 @@ assert_false "uninstall removes the links" test -e "$PREFIX/bin/run"
 assert_false "uninstall removes the install directory" test -e "$BASE"
 assert_true "uninstall keeps the configuration" test -f "$XDG_CONFIG_HOME/easyutils/run.toml"
 
+real_rmdir=$(command -v rmdir)
+mkdir -p "$WORK/race"
+cat > "$WORK/race/rmdir" << RMDIR
+#!/bin/sh
+"$real_rmdir" "\$@" || exit
+for last; do :; done
+case \$last in */.lock) mkdir "\$last" ;; esac
+RMDIR
+chmod +x "$WORK/race/rmdir"
+inst --only run --version v1.0.1
+PATH=$WORK/race:$PATH inst uninstall
+assert_eq 0 "$?" "uninstall succeeds when another installer takes the lock as it finishes"
+assert_contains "another installer started" "$(cat "$WORK/out")" "uninstall reports the other installer"
+assert_true "uninstall leaves the other installer's lock alone" test -d "$BASE/.lock"
+rmdir "$BASE/.lock" "$BASE"
+
 inst --only run --version v1.0.1
 if setsid --help 2>&1 | grep -q -- --wait; then
   setsid -w "$BASH" "$INSTALLER" purge --prefix "$PREFIX" < /dev/null > "$WORK/out" 2>&1
@@ -229,6 +291,17 @@ if setsid --help 2>&1 | grep -q -- --wait; then
   out=$(cat "$WORK/out")
   assert_eq "$out" "${out//\/dev\/tty/}" "purge without a terminal prints no raw /dev/tty error"
 fi
+mkdir "$BASE/.lock"
+mv "$BASE/current/bin/mnn" "$WORK/mnn.real"
+printf '#!/bin/sh\ntouch "%s"\n' "$WORK/schedules-removed" > "$BASE/current/bin/mnn"
+chmod +x "$BASE/current/bin/mnn"
+inst purge -y
+assert_eq 1 "$?" "purge stops while another installer holds the lock"
+assert_contains "another installer is running" "$(cat "$WORK/out")" "purge reports the held lock"
+assert_false "purge keeps the schedules when it cannot lock" test -e "$WORK/schedules-removed"
+assert_true "purge keeps the configuration when it cannot lock" test -d "$XDG_CONFIG_HOME/easyutils"
+mv -f "$WORK/mnn.real" "$BASE/current/bin/mnn"
+rmdir "$BASE/.lock"
 inst purge -y
 assert_eq 0 "$?" "purge -y succeeds"
 assert_false "purge removes the configuration" test -e "$XDG_CONFIG_HOME/easyutils"

@@ -361,6 +361,7 @@ eu_check_deps()
 
 eu_lock()
 {
+  [ -z "$EU_LOCK" ] || return 0
   eu_act mkdir -p -- "$EU_BASE"
   [ "$EU_DRY_RUN" = 1 ] && return 0
   [ ! -L "$EU_BASE" ] || eu_die "refusing a symlinked install directory: $EU_BASE"
@@ -392,25 +393,49 @@ eu_ours()
   return 1
 }
 
+eu_unlink_one()
+{
+  if eu_ours "$1"; then
+    eu_act rm -f -- "$1"
+    [ "$EU_DRY_RUN" = 1 ] || rmdir -p -- "${1%/*}" 2> /dev/null || true
+  fi
+}
+
 eu_unlink_all()
 {
   local path
   [ -f "$EU_BASE/MANIFEST" ] || return 0
   while IFS= read -r path; do
     [ -n "$path" ] || continue
-    if eu_ours "$path"; then
-      eu_act rm -f -- "$path"
-      [ "$EU_DRY_RUN" = 1 ] || rmdir -p -- "${path%/*}" 2> /dev/null || true
-    fi
+    eu_unlink_one "$path"
   done < "$EU_BASE/MANIFEST"
+}
+
+# Replaces a link by renaming a new one over it, so the path never goes missing.
+eu_replace_link()
+{
+  local target=$1 path=$2 tmp=${2%/*}/.${2##*/}.$$
+  if [ "$EU_DRY_RUN" = 1 ]; then
+    eu_act ln -sfn -- "$target" "$path"
+    return 0
+  fi
+  rm -f -- "$tmp"
+  ln -s -- "$target" "$tmp" || eu_die "cannot create $path"
+  mv -Tf -- "$tmp" "$path" 2> /dev/null || mv -hf -- "$tmp" "$path" 2> /dev/null || true
+  if [ -L "$tmp" ]; then
+    # shortcut: OpenBSD mv has neither -T nor -h, so the link is briefly missing between rm and mv.
+    rm -f -- "$path"
+    mv -f -- "$tmp" "$path" || eu_die "cannot replace $path"
+  fi
 }
 
 eu_link_all()
 {
-  local src dest manifest=$EU_TMP/MANIFEST
+  local src dest target path manifest=$EU_TMP/MANIFEST
   : > "$manifest"
   while IFS="$(printf '\t')" read -r src dest; do
-    [ -e "$EU_BASE/current/$src" ] || continue
+    target=$EU_BASE/current/$src
+    [ -e "$target" ] || continue
     if [ -e "$dest" ] || [ -L "$dest" ]; then
       if ! eu_ours "$dest"; then
         if [ "$EU_FORCE" = 1 ]; then
@@ -423,15 +448,23 @@ eu_link_all()
       fi
     fi
     eu_act mkdir -p -- "${dest%/*}"
-    eu_act ln -sfn -- "$EU_BASE/current/$src" "$dest"
+    if [ ! -L "$dest" ] || [ "$(readlink -- "$dest")" != "$target" ]; then
+      eu_replace_link "$target" "$dest"
+    fi
     printf '%s\n' "$dest" >> "$manifest"
   done << EOF
 $(eu_link_pairs)
 EOF
+  if [ -f "$EU_BASE/MANIFEST" ]; then
+    while IFS= read -r path; do
+      [ -n "$path" ] || continue
+      grep -Fqx -- "$path" "$manifest" || eu_unlink_one "$path"
+    done < "$EU_BASE/MANIFEST"
+  fi
   eu_act cp -- "$manifest" "$EU_BASE/MANIFEST"
 }
 
-eu_current_version()
+eu_current_dir()
 {
   local target
   [ -L "$EU_BASE/current" ] || return 1
@@ -439,19 +472,17 @@ eu_current_version()
   printf '%s' "${target##*/}"
 }
 
+# A reinstall of the same version lives in VERSION+PID, so the version is the part before +.
+eu_current_version()
+{
+  local dir
+  dir=$(eu_current_dir) || return 1
+  printf '%s' "${dir%%+*}"
+}
+
 eu_switch_current()
 {
-  local v=$1
-  if [ "$EU_DRY_RUN" = 1 ]; then
-    eu_act ln -s "versions/$v" "$EU_BASE/current"
-    return 0
-  fi
-  ln -s "versions/$v" "$EU_BASE/.current.$$" || eu_die "cannot create $EU_BASE/current"
-  if ! mv -Tf -- "$EU_BASE/.current.$$" "$EU_BASE/current" 2> /dev/null; then
-    # shortcut: BSD mv has no -T, so current is briefly missing between rm and mv.
-    rm -f -- "$EU_BASE/current"
-    mv -f -- "$EU_BASE/.current.$$" "$EU_BASE/current" || eu_die "cannot switch $EU_BASE/current"
-  fi
+  eu_replace_link "versions/$1" "$EU_BASE/current"
 }
 
 eu_smoke()
@@ -488,49 +519,44 @@ eu_legacy_check()
 
 eu_install_tree()
 {
-  local src=$1 v=$2 previous dest
+  local src=$1 v=$2 previous prev_dir dir keep
   previous=$(eu_current_version || true)
+  prev_dir=$(eu_current_dir || true)
   if [ "$previous" = "$v" ] && [ "$EU_FORCE" != 1 ] && [ -f "$EU_BASE/TOOLS" ] && [ "$(cat -- "$EU_BASE/TOOLS")" = "$EU_SELECTED" ]; then
     eu_log "easyutils $v is already installed ($EU_SELECTED)"
     return 0
   fi
-  dest=$EU_BASE/versions/$v
+  dir=$prev_dir
   eu_act mkdir -p -- "$EU_BASE/versions"
-  if [ "$previous" != "$v" ] || [ ! -d "$dest" ] || [ "$EU_FORCE" = 1 ]; then
+  if [ "$previous" != "$v" ] || [ ! -d "$EU_BASE/versions/$prev_dir" ] || [ "$EU_FORCE" = 1 ]; then
     eu_act rm -rf -- "$EU_BASE/versions/.staging"
     eu_act mkdir -p -- "$EU_BASE/versions/.staging"
     eu_act cp -R -- "$src/bin" "$src/lib" "$src/share" "$EU_BASE/versions/.staging/"
     eu_act cp -- "$src/install.sh" "$EU_BASE/versions/.staging/install.sh"
+    # current must keep pointing at a complete tree, so a same-version reinstall gets a new folder.
+    dir=$v
     if [ "$previous" = "$v" ]; then
-      eu_switch_current_staging_same "$v"
-    else
-      eu_act rm -rf -- "$dest"
-      eu_act mv -- "$EU_BASE/versions/.staging" "$dest"
+      dir=$v+$$
+      [ "$dir" != "$prev_dir" ] || dir=$v+$$.1
     fi
+    eu_act rm -rf -- "$EU_BASE/versions/$dir"
+    eu_act mv -- "$EU_BASE/versions/.staging" "$EU_BASE/versions/$dir"
   fi
-  eu_switch_current "$v"
+  eu_switch_current "$dir"
   if [ "$EU_DRY_RUN" != 1 ] && ! eu_smoke "$v"; then
-    if [ -n "$previous" ] && [ -d "$EU_BASE/versions/$previous" ]; then
-      eu_switch_current "$previous"
+    if [ -n "$prev_dir" ] && [ "$prev_dir" != "$dir" ] && [ -d "$EU_BASE/versions/$prev_dir" ]; then
+      eu_switch_current "$prev_dir"
       eu_die "easyutils $v failed its self-test; kept $previous"
     fi
     eu_die "easyutils $v failed its self-test"
   fi
-  eu_unlink_all
   eu_link_all
   [ "$EU_DRY_RUN" = 1 ] || printf '%s\n' "$EU_SELECTED" > "$EU_BASE/TOOLS"
-  eu_prune_versions "$v" "$previous"
+  keep=$prev_dir
+  [ "$previous" != "$v" ] || keep=
+  eu_prune_versions "$dir" "$keep"
   eu_log "installed easyutils $v ($EU_SELECTED) under $EU_PREFIX"
   eu_hints
-}
-
-eu_switch_current_staging_same()
-{
-  local v=$1 old=$EU_BASE/versions/.old.$$
-  [ "$EU_DRY_RUN" = 1 ] && return 0
-  mv -- "$EU_BASE/versions/$v" "$old"
-  mv -- "$EU_BASE/versions/.staging" "$EU_BASE/versions/$v"
-  rm -rf -- "$old"
 }
 
 eu_hints()
@@ -636,11 +662,14 @@ eu_do_uninstall()
   if [ -d "$EU_BASE/backup" ]; then
     eu_warn "kept files moved aside earlier in $EU_BASE/backup"
   else
-    [ "$EU_DRY_RUN" = 1 ] || {
+    if [ "$EU_DRY_RUN" = 1 ]; then
+      eu_act rmdir -- "$EU_BASE"
+    else
       rmdir -- "$EU_LOCK" && EU_LOCK=
-    }
-    eu_act rmdir -- "$EU_BASE"
-    [ "$EU_DRY_RUN" = 1 ] || rmdir -- "$EU_PREFIX/share" 2> /dev/null || true
+      # Another installer may take the lock between the two rmdirs; its directory stays.
+      rmdir -- "$EU_BASE" 2> /dev/null || eu_warn "another installer started; kept $EU_BASE"
+      rmdir -- "$EU_PREFIX/share" 2> /dev/null || true
+    fi
   fi
   eu_log "removed easyutils ${v:-}"
 }
@@ -659,6 +688,8 @@ eu_do_purge()
     esac
   fi
   if [ -x "$EU_BASE/current/bin/mnn" ] && [ "$EU_SYSTEM" != 1 ]; then
+    # Lock first so a purge that meets a running installer keeps its schedules.
+    eu_lock
     eu_act "$EU_BASE/current/bin/mnn" schedule remove > /dev/null 2>&1 || true
   fi
   eu_do_uninstall
