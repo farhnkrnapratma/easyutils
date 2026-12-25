@@ -18,6 +18,7 @@ default = "bash scripts/dist.sh"
 
 [release]
 default = "bash scripts/release.sh"
+test = "bun test scripts/release-gate.test.ts scripts/release-gate.repo.test.ts"
 
 [install]
 default = "bash install.sh install --from-dir ."
