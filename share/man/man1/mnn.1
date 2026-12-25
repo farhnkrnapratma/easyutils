@@ -39,18 +39,21 @@ Show command output on the terminal. Output is always appended to the log.
 Print only errors and the final summary.
 .TP
 .BR \-P ", " \-\-parallel
-Run targets concurrently, bounded by
-.BR \-\-jobs .
-Targets start at once, up to the limit of
-.BR \-\-jobs ,
-and each row shows its own progress. Targets that need elevation run one at a
+Run targets concurrently. Every target starts at once unless
+.B \-\-jobs
+or
+.B mnn.jobs
+sets a limit, and each row shows its own progress. Targets that need elevation run one at a
 time, next to the others, because system package managers share locks and a
 password prompt needs the terminal.
 .TP
 .BR \-j ", " \-\-jobs " " \fIN\fR
 Maximum concurrent targets with
-.BR \-\-parallel
-(default 4).
+.BR \-\-parallel .
+The default,
+.BR 0 ,
+means no limit. Wins over
+.BR mnn.jobs .
 .TP
 .BI \-\-skip " NAME"
 Leave out a target from the selection, for example
@@ -189,7 +192,7 @@ on_error = "continue"
 [mnn]
 targets = ["auto"]
 parallel = false
-jobs = 4
+jobs = 0
 elevate = "auto"
 
 [mnn.target.cargo]

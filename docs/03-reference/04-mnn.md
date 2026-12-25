@@ -18,8 +18,8 @@ mnn [OPTIONS] notify test
 | `-n`, `--dry-run` | none | off | Show each step that would run. Read-only checks still run, as you and never with `sudo`. No lock, log or state is written. | `mnn -n` |
 | `-v`, `--verbose` | none | off | Show the package managers' output on screen (it is always in the log). | `mnn -v uv` |
 | `-q`, `--quiet` | none | off | Print only errors and the summary. | `mnn -q` |
-| `-P`, `--parallel` | none | off | Run targets at the same time. Targets that need `sudo` run one at a time, next to the others. | `mnn -P` |
-| `-j`, `--jobs N` | integer | `4` | How many targets run at once with `--parallel`. | `mnn -P -j 8` |
+| `-P`, `--parallel` | none | off | Run targets at the same time: every target starts at once unless `-j` or `mnn.jobs` sets a limit. Targets that need `sudo` run one at a time, next to the others. | `mnn -P` |
+| `-j`, `--jobs N` | integer | `0` | At most `N` targets at once with `--parallel`. `0` means no limit. Wins over `mnn.jobs`. | `mnn -P -j 4` |
 | `--skip NAME` | target names | none | Leave targets out. Repeat it, or separate names with commas. | `mnn --skip snap,npm` |
 | `--list-targets` | none | | List every target and whether it is available, with the reason. | `mnn --list-targets` |
 | `--config FILE` | path | `~/.config/easyutils/mnn.toml` | Read settings from `FILE`. | `mnn --config ./mnn.toml -n` |
@@ -98,7 +98,7 @@ on_error = "continue"
 [mnn]
 targets = ["auto"]
 parallel = false
-jobs = 4
+jobs = 0
 elevate = "auto"
 
 [mnn.target.cargo]
@@ -115,7 +115,7 @@ timeout = "2h"
 | `core.on_error` | string | `"continue"` | `stop` ends the run after the first failed target. | `on_error = "stop"` |
 | `mnn.targets` | list of strings | `["auto"]` | Targets updated when none are given on the command line. | `targets = ["dnf", "flatpak", "uv"]` |
 | `mnn.parallel` | boolean | `false` | Same as `-P`. | `parallel = true` |
-| `mnn.jobs` | integer | `4` | Same as `-j`. | `jobs = 8` |
+| `mnn.jobs` | integer | `0` | Same as `-j`: at most this many targets at once with `--parallel`; `0` means no limit. A negative value is refused (exit 78). | `jobs = 4` |
 | `mnn.elevate` | string | `"auto"` | `auto` uses `sudo` or `doas` at a terminal; `never` skips system targets. | `elevate = "never"` |
 | `mnn.verbose` | boolean | `false` | Same as `-v`. | `verbose = true` |
 | `mnn.quiet` | boolean | `false` | Same as `-q`. | `quiet = true` |

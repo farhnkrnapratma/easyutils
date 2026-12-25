@@ -164,15 +164,35 @@ for key in on_start on_interactive; do
   assert_contains "unknown setting 'notify.$key'" "$(cat "$WORK/notify.out")" "the refusal names notify.$key"
 done
 
-shim slot "mkdir -p \"$WORK/running\"; : > \"$WORK/running/\$1\"; sleep 1; ls \"$WORK/running\" | wc -l >> \"$WORK/counts\"; sleep 1; rm -f \"$WORK/running/\$1\""
+# A slot waits until the expected number run together, so slow machines do not lower the count.
+shim slot "mkdir -p \"$WORK/running\"; : > \"$WORK/running/\$1\"; i=0; while [ \$(ls \"$WORK/running\" | wc -l) -lt \$(cat \"$WORK/want\") ] && [ \$i -lt 30 ]; do sleep 1; i=\$((i + 1)); done; ls \"$WORK/running\" | wc -l >> \"$WORK/counts\"; sleep 1; ls \"$WORK/running\" | wc -l >> \"$WORK/counts\"; rm -f \"$WORK/running/\$1\""
+slots()
 {
-  printf 'schema = 1\n'
+  printf 'schema = 1\n%s' "$1"
   for i in 1 2 3 4 5 6; do
     printf '[[mnn.custom]]\nname = "slot%s"\ndetect = "slot"\ncommand = ["slot", "%s"]\n' "$i" "$i"
   done
-} > "$WORK/jobs.toml"
-bash "$MNN" --disable-log --config "$WORK/jobs.toml" -P slot1 slot2 slot3 slot4 slot5 slot6 < /dev/null > "$WORK/jobs.out" 2>&1
-assert_eq 0 "$?" "a parallel run of six custom targets succeeds"
-assert_eq 4 "$(sort -n "$WORK/counts" | tail -1 | tr -d ' ')" "a config file without mnn.jobs runs at most 4 targets at once"
+}
+peak()
+{
+  printf '%s\n' "$1" > "$WORK/want"
+  shift
+  rm -f -- "$WORK/counts"
+  bash "$MNN" --disable-log --config "$WORK/jobs.toml" -P "$@" slot1 slot2 slot3 slot4 slot5 slot6 < /dev/null > "$WORK/jobs.out" 2>&1 || return
+  sort -n "$WORK/counts" | tail -1 | tr -d ' '
+}
+slots '' > "$WORK/jobs.toml"
+assert_eq 6 "$(peak 6)" "without mnn.jobs a parallel run starts every target at once"
+slots $'[mnn]\njobs = 4\n' > "$WORK/jobs.toml"
+assert_eq 4 "$(peak 4)" "mnn.jobs = 4 runs at most 4 targets at once"
+assert_eq 2 "$(peak 2 -j 2)" "-j wins over mnn.jobs"
+assert_eq 6 "$(peak 6 -j 0)" "-j 0 lifts the limit set by mnn.jobs"
+bash "$MNN" --disable-log -P -j abc slot1 < /dev/null > "$WORK/jobs.out" 2>&1
+assert_eq 2 "$?" "-j with a non-number is a usage error"
+bash "$MNN" --disable-log -P -j -1 slot1 < /dev/null > "$WORK/jobs.out" 2>&1
+assert_eq 2 "$?" "-j with a negative number is a usage error"
+slots $'[mnn]\njobs = -1\n' > "$WORK/jobs.toml"
+bash "$MNN" --disable-log --config "$WORK/jobs.toml" -P slot1 < /dev/null > "$WORK/jobs.out" 2>&1
+assert_eq 78 "$?" "a negative mnn.jobs is a configuration error"
 
 test_finish
