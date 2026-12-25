@@ -154,6 +154,31 @@ assert_false "a BSD mv leaves no temporary link" test -e "$1"
 inst --version v1.0.1
 assert_eq "run (easyutils) 1.0.1" "$("$PREFIX/bin/run" -V 2> /dev/null)" "switching back to 1.0.1 works"
 
+mkdir -p "$WORK/watch"
+for cmd in mv rm; do
+  real=$(command -v "$cmd")
+  cat > "$WORK/watch/$cmd" << WATCH
+#!/bin/sh
+"$real" "\$@"
+status=\$?
+[ -d "$BASE/current/bin" ] || echo "current missing after $cmd \$*" >> "$WORK/watch.log"
+[ -e "$PREFIX/bin/run" ] || echo "run link missing after $cmd \$*" >> "$WORK/watch.log"
+exit \$status
+WATCH
+  chmod +x "$WORK/watch/$cmd"
+done
+: > "$WORK/watch.log"
+PATH=$WORK/watch:$PATH inst --version "v$EU_VERSION"
+assert_eq 0 "$?" "an update with watched mv and rm succeeds"
+PATH=$WORK/watch:$PATH inst --version "v$EU_VERSION" --force
+assert_eq 0 "$?" "a same-version --force reinstall succeeds"
+assert_eq "" "$(cat "$WORK/watch.log")" "current and the tool links never go missing during an update or a reinstall"
+inst version
+assert_contains "$EU_VERSION (" "$(cat "$WORK/out")" "a same-version reinstall still reports the plain version"
+assert_false "a same-version reinstall drops the old copy" test -d "$BASE/versions/$EU_VERSION"
+inst --version v1.0.1
+assert_eq "run (easyutils) 1.0.1" "$("$PREFIX/bin/run" -V 2> /dev/null)" "switching back to 1.0.1 after a reinstall works"
+
 printf 'v%s\n' "$EU_VERSION" > "$WORK/www/latest"
 inst update
 assert_eq 1 "$?" "update refuses a latest that is older than the installed version"
