@@ -40,6 +40,32 @@ commands:
             echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$BASH_ENV"
 
 jobs:
+  release-gate-test:
+    docker:
+      - image: cimg/base:current
+    resource_class: small
+    steps:
+      - checkout
+      - setup-bun
+      - run: bun test scripts/
+
+  release-gate:
+    docker:
+      - image: cimg/base:current
+    resource_class: small
+    steps:
+      - checkout
+      - setup-bun
+      - run:
+          name: Fetch every release tag
+          command: git fetch --quiet --force --tags origin
+      - run:
+          name: Check the tag against the release standard
+          command: bun scripts/release-gate.ts "$CIRCLE_TAG" --notes notes.md
+      - persist_to_workspace:
+          root: .
+          paths: [notes.md]
+
   reuse:
     docker:
       - image: cimg/python:3.12
@@ -124,6 +150,8 @@ jobs:
     steps:
       - checkout
       - setup-nix
+      - attach_workspace:
+          at: .
       - run:
           name: Check the tag matches the version
           command: |
@@ -135,9 +163,8 @@ jobs:
       - run:
           name: Create the draft release
           command: |
-            awk -v v="## ${CIRCLE_TAG#v}" '$0 == v { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > notes.md
             prerelease=
-            case $CIRCLE_TAG in *-rc.*) prerelease=--prerelease ;; esac
+            case $CIRCLE_TAG in *-*) prerelease=--prerelease ;; esac
             nix develop -c gh release create "$CIRCLE_TAG" --repo farhnkrnapratma/easyutils \
               --draft --verify-tag $prerelease --title "$CIRCLE_TAG" --notes-file notes.md dist/*
       - persist_to_workspace:
@@ -151,6 +178,9 @@ jobs:
       - setup-nix
       - attach_workspace:
           at: .
+      - run:
+          name: Fetch every release tag
+          command: git fetch --quiet --force --tags origin
       - run:
           name: Verify the published signatures
           command: |
@@ -182,10 +212,16 @@ jobs:
                   "https://$CLOUDFLARE_ACCOUNT_ID.r2.cloudflarestorage.com/easyutils-sh/easyutils/$1" > /dev/null
               }
               put install.sh dist/install.sh "text/x-shellscript; charset=utf-8"
+              # latest follows every release until the first final 0.x release, then only finals.
+              move=1
               case $CIRCLE_TAG in
-                *-rc.*) echo "release candidate: latest is not moved" ;;
-                *) printf "%s\n" "$CIRCLE_TAG" > latest && put latest latest "text/plain; charset=utf-8" ;;
+                *-*) for t in $(git tag --list "v0.*"); do case $t in *-*) ;; *) move=0 ;; esac; done ;;
               esac
+              if [ "$move" = 1 ]; then
+                printf "%s\n" "$CIRCLE_TAG" > latest && put latest latest "text/plain; charset=utf-8"
+              else
+                echo "pre-release after a final release: latest is not moved"
+              fi
               curl -fsSL "https://sh.fkp.my.id/easyutils/install.sh?ci=$CIRCLE_BUILD_NUM" | cmp -s - dist/install.sh'
 
 workflows:
@@ -195,6 +231,7 @@ workflows:
       - nix
       - secrets
       - commitlint
+      - release-gate-test
       # glibc, busybox and the oldest supported bash on every PR; the other distros on release PRs
       - test:
           matrix:
@@ -211,13 +248,16 @@ workflows:
               image: ["ubuntu:20.04", "fedora:latest", "opensuse/tumbleweed:latest", "archlinux:latest"]
   release:
     jobs:
-      - release-build:
-          context: easyutils-release
+      - release-gate:
           filters: &tags
             tags:
               only: /^v.*/
             branches:
               ignore: /.*/
+      - release-build:
+          context: easyutils-release
+          requires: [release-gate]
+          filters: *tags
       - hold-publish:
           type: approval
           requires: [release-build]

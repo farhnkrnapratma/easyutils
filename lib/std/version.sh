@@ -7,7 +7,7 @@
 [[ ${_STD_VERSION_LOADED-} == 1 ]] && return 0
 _STD_VERSION_LOADED=1
 
-EASYUTILS_VERSION=1.0.0
+EASYUTILS_VERSION=0.1.0-alpha.1
 
 std::version::print()
 {

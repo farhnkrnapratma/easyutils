@@ -21,7 +21,7 @@ die()
 }
 
 tag=${1-}
-[[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] || die "usage: release.sh vX.Y.Z[-rc.N]"
+[[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]] || die "usage: release.sh vX.Y.Z[-alpha|beta|rc.N]"
 version=${tag#v}
 for cmd in gh gpg git nix; do
   command -v "$cmd" > /dev/null 2>&1 || die "$cmd is required (nix develop provides it)"
@@ -52,7 +52,7 @@ for sums in SHA512SUMS B2SUMS SHA256SUMS; do
 done
 gh release upload "$tag" -R "$REPO" --clobber "$work/ci/"*.asc
 
-if [[ $version == *-rc.* ]]; then
+if [[ $version == *-* ]]; then
   gh release edit "$tag" -R "$REPO" --draft=false --prerelease
 else
   gh release edit "$tag" -R "$REPO" --draft=false --latest
