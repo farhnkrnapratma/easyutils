@@ -164,4 +164,15 @@ for key in on_start on_interactive; do
   assert_contains "unknown setting 'notify.$key'" "$(cat "$WORK/notify.out")" "the refusal names notify.$key"
 done
 
+shim slot "mkdir -p \"$WORK/running\"; : > \"$WORK/running/\$1\"; sleep 1; ls \"$WORK/running\" | wc -l >> \"$WORK/counts\"; sleep 1; rm -f \"$WORK/running/\$1\""
+{
+  printf 'schema = 1\n'
+  for i in 1 2 3 4 5 6; do
+    printf '[[mnn.custom]]\nname = "slot%s"\ndetect = "slot"\ncommand = ["slot", "%s"]\n' "$i" "$i"
+  done
+} > "$WORK/jobs.toml"
+bash "$MNN" --disable-log --config "$WORK/jobs.toml" -P slot1 slot2 slot3 slot4 slot5 slot6 < /dev/null > "$WORK/jobs.out" 2>&1
+assert_eq 0 "$?" "a parallel run of six custom targets succeeds"
+assert_eq 4 "$(sort -n "$WORK/counts" | tail -1 | tr -d ' ')" "a config file without mnn.jobs runs at most 4 targets at once"
+
 test_finish
