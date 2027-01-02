@@ -1,0 +1,1028 @@
+#!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: 2026 Farhan Kurnia Pratama
+#
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+# The library is found before anything else, in POSIX sh so that the bash check
+# in std/boot.sh still gets to report a wrong shell.
+STD_TOOL=run
+_eu=$0
+while [ -L "$_eu" ]; do
+  _eu_link=$(readlink -- "$_eu")
+  case $_eu_link in
+    /*) _eu=$_eu_link ;;
+    *) _eu=$(dirname -- "$_eu")/$_eu_link ;;
+  esac
+done
+_eu=$(cd -P -- "$(dirname -- "$_eu")" && pwd)
+for _eu_lib in "$_eu/../lib" "$_eu/../share/easyutils/current/lib" "$_eu/../share/easyutils/lib" ""; do
+  [ -f "$_eu_lib/std/boot.sh" ] && break
+done
+if [ -z "$_eu_lib" ]; then
+  printf '%s: easyutils library not found\n' "$STD_TOOL" >&2
+  exit 1
+fi
+# shellcheck source=../lib/std/boot.sh
+. "$_eu_lib/std/boot.sh"
+std::core::import term log cli fs proc lock xdg self version toml config
+
+SCRIPT_NAME="$(basename -- "${BASH_SOURCE[0]}")"
+readonly SCRIPT_NAME
+readonly CONFIG_NAME="run.toml"
+readonly TARGET_RE='^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)?$'
+std::config::define schema int 1
+std::config::define core.log bool true
+std::config::define core.on_error enum continue continue stop
+std::config::alias disable-log core.log 1
+readonly VAR_RE='^[A-Z_][A-Z0-9_]*$'
+LOG_DIR=""
+LOG_FILE=""
+
+RUN_ON_ERROR='continue'
+STD_DRY_RUN=0
+ACTION=""
+DISABLE_LOG=0
+DISABLE_LOG_FROM_CLI=0
+CONFIG_FILE=""
+PROJECT_DIR=""
+declare -a REQUESTED=()
+declare -a SET_VARS=()
+declare -a TARGETS=()
+declare -a ARGS=()
+declare -a RESOLVED=()
+declare -A SEEN=()
+declare -A CMD=()
+declare -A NAMES=()
+declare -A VARS=()
+declare -a ORDER=()
+declare -a VAR_ORDER=()
+declare -a CHILD_PIDS=()
+declare -a CHILD_LABELS=()
+TRUST_PROJECT=0
+PROJECT_HASH=
+declare -A GROUP=()
+STOPPING=0
+COLOR_STDOUT=false
+COLOR_STDERR=false
+STD_C_RESET=""
+STD_C_TARGET=""
+STD_C_VAR=""
+E_RESET=""
+E_DIM=""
+RUN_STARTED_AT=""
+RUN_STARTED_EPOCH=""
+RUN_COMMAND=""
+LOGGING_READY=0
+
+init_colors()
+{
+  if [[ -t 1 && -z ${NO_COLOR-} ]]; then
+    COLOR_STDOUT=true
+    STD_C_RESET="$(tput sgr0 2> /dev/null || true)"
+    STD_C_TARGET="$(tput setaf 4 2> /dev/null || true)"
+    STD_C_VAR="$(tput setaf 2 2> /dev/null || true)"
+  fi
+
+  if [[ -t 2 && -z ${NO_COLOR-} ]]; then
+    COLOR_STDERR=true
+    E_RESET="$(tput sgr0 2> /dev/null || true)"
+    E_DIM="$(tput dim 2> /dev/null || true)"
+  fi
+}
+
+format_command()
+{
+  local arg quoted output=""
+  for arg in "$@"; do
+    printf -v quoted '%q' "$arg"
+    if [[ -n $output ]]; then
+      output+=" "
+    fi
+    output+="$quoted"
+  done
+  printf '%s\n' "$output"
+}
+
+_init_logging_strict()
+{
+  if [[ $DISABLE_LOG -eq 1 ]]; then
+    LOGGING_READY=0
+    return 0
+  fi
+  LOG_DIR="$(std::xdg::state_dir run)"
+  LOG_FILE="$LOG_DIR/run-$(date +%Y%m%d).log"
+  [[ $LOG_DIR == /* ]] || {
+    log_unavailable "log directory must be absolute: $LOG_DIR"
+    return 1
+  }
+  [[ $LOG_DIR != *"/../"* && $LOG_DIR != */.. ]] || {
+    log_unavailable "log directory must not contain ..: $LOG_DIR"
+    return 1
+  }
+  if std::fs::exists "$LOG_DIR"; then
+    if [[ -L $LOG_DIR || ! -d $LOG_DIR || ! -O $LOG_DIR ]]; then
+      {
+        log_unavailable "unsafe log directory: $LOG_DIR"
+        return 1
+      }
+    fi
+    if std::fs::shared_access "$LOG_DIR"; then
+      {
+        log_unavailable "log directory is accessible by group or others: $LOG_DIR"
+        return 1
+      }
+    fi
+  else
+    install -d -m 0700 -- "$LOG_DIR" || {
+      log_unavailable "cannot create log directory: $LOG_DIR"
+      return 1
+    }
+  fi
+  if [[ -L $LOG_DIR || ! -d $LOG_DIR || ! -O $LOG_DIR ]] || std::fs::shared_access "$LOG_DIR"; then
+    {
+      log_unavailable "unsafe log directory after creation: $LOG_DIR"
+      return 1
+    }
+  fi
+  if std::fs::exists "$LOG_FILE"; then
+    if [[ -L $LOG_FILE || ! -f $LOG_FILE || ! -O $LOG_FILE ]]; then
+      {
+        log_unavailable "unsafe log file: $LOG_FILE"
+        return 1
+      }
+    fi
+  else
+    (umask 077 && : >> "$LOG_FILE") || {
+      log_unavailable "cannot create log file: $LOG_FILE"
+      return 1
+    }
+  fi
+  if std::fs::shared_access "$LOG_FILE"; then
+    chmod 0600 -- "$LOG_FILE" || {
+      log_unavailable "cannot restrict log file: $LOG_FILE"
+      return 1
+    }
+  fi
+  LOGGING_READY=1
+}
+
+write_log_file()
+{
+  local level="$1"
+  shift
+  if [[ $LOGGING_READY -eq 1 ]]; then
+    STD_LOGFILE=$LOG_FILE std::log::file "$level" "$*"
+  fi
+}
+
+log_unavailable()
+{
+  printf 'run: logging disabled: %s\n' "$*" >&2
+  DISABLE_LOG=1
+  LOGGING_READY=0
+}
+
+init_logging()
+{
+  if ((STD_DRY_RUN)); then
+    LOGGING_READY=0
+    return 1
+  fi
+  _init_logging_strict || {
+    LOGGING_READY=0
+    return 1
+  }
+}
+
+write_log_header()
+{
+  [[ $LOGGING_READY -eq 1 ]] || return 0
+  local user host uid gid cwd shell_name
+  RUN_STARTED_AT="$(date '+%Y-%m-%d %H:%M:%S %z')"
+  RUN_STARTED_EPOCH="$(date +%s)"
+  user="${USER:-$(id -un 2> /dev/null || printf unknown)}"
+  uid="${UID:-$(id -u)}"
+  gid="$(id -g 2> /dev/null || printf unknown)"
+  host="$(hostname 2> /dev/null || printf unknown)"
+  cwd="$(pwd -P 2> /dev/null || pwd)"
+  shell_name="${SHELL:-unknown}"
+  {
+    printf '%s\n' '----- run log start -----'
+    printf 'tool: %s\n' "$SCRIPT_NAME"
+    printf 'user: %s\n' "$user"
+    printf 'uid: %s\n' "$uid"
+    printf 'gid: %s\n' "$gid"
+    printf 'host: %s\n' "$host"
+    printf 'pid: %s\n' "$$"
+    printf 'cwd: %s\n' "$cwd"
+    printf 'shell: %s\n' "$shell_name"
+    printf 'started_at: %s\n' "$RUN_STARTED_AT"
+    printf 'command: %s\n' "$RUN_COMMAND"
+    printf 'log_file: %s\n' "$LOG_FILE"
+    printf '%s\n' '-------------------------'
+  } >> "$LOG_FILE"
+}
+
+write_log_footer()
+{
+  [[ $LOGGING_READY -eq 1 ]] || return 0
+  local exit_code="$1"
+  local finished_at finished_epoch duration
+
+  finished_at="$(date '+%Y-%m-%d %H:%M:%S %z')"
+  finished_epoch="$(date +%s)"
+  if [[ -n $RUN_STARTED_EPOCH ]]; then
+    duration=$((finished_epoch - RUN_STARTED_EPOCH))
+  else
+    duration=0
+  fi
+  {
+    printf '%s\n' '-------------------------'
+    printf 'finished_at: %s\n' "$finished_at"
+    printf 'duration_seconds: %s\n' "$duration"
+    printf 'status_code: %s\n' "$exit_code"
+    printf '%s\n' '----- run log end -----'
+  } >> "$LOG_FILE"
+}
+
+on_err()
+{
+  local -r exit_code="$1"
+  local -r line_no="$2"
+  local -r command_name="${3:-unknown}"
+  std::log::error "Command failed (exit=$exit_code, line=$line_no): $command_name"
+}
+
+# A checkout is a directory owned by the current user, not writable by others,
+# that holds run.sh and its man page.
+# The checkout recorded by the last install, reinstall or update run from it,
+# which lets the installed copy update itself.
+# The script to install: the checkout's copy when one is known, otherwise the
+# running script.
+init_project_config()
+{
+  local path
+
+  path="$(pwd -P)/$CONFIG_NAME"
+  if ((STD_DRY_RUN)); then
+    std::log::dry "write $path"
+    return 0
+  fi
+  if ! std::fs::create_new "$path" 644 << 'TEMPLATE'
+
+GREETING = "Hello"
+
+[hello]
+default = 'echo "$GREETING from run"'
+loud = 'echo "$GREETING from run" | tr "[:lower:]" "[:upper:]"'
+
+[both]
+default = ["hello", "hello.loud"]
+TEMPLATE
+  then
+    std::log::warn "$(printf 'Project config exists: %q' "$path")"
+    return 0
+  fi
+  std::log::info "$(printf 'Project config generated: %q' "$path")"
+}
+
+usage()
+{
+  cat << EOF
+Usage: $SCRIPT_NAME [OPTIONS] TARGET [TARGET...] [--] [ARGS...]
+
+Run commands defined in the nearest $CONFIG_NAME (searched from the current
+directory upward). A TARGET is NAME for the default command of a block or
+NAME.KEY for one of its other commands. ARGS are appended to the command.
+Several targets, or a target whose command is a [list], run in parallel.
+Without a TARGET, the variables and targets of $CONFIG_NAME are listed.
+Logs: ${XDG_STATE_HOME:-$HOME/.local/state}/easyutils/run
+
+$CONFIG_NAME:
+  NAME = "value"                    default environment variable
+  [name]                            a target; its keys are its commands
+  default = "command"               the default command of [name]
+  key = "command"                   another command, run as name.key
+  default = ["name", "name.key"]    targets to run in parallel
+
+Options:
+  -n, --dry-run           Show commands without executing
+  -l, --list              List variables and targets (default without a TARGET)
+      --targets           Print targets and commands, tab separated
+  -f, --file FILE         Use FILE instead of searching for $CONFIG_NAME
+  -s, --set NAME=VALUE    Override a variable (repeatable)
+      --init              Create a starter $CONFIG_NAME in the current directory
+      --no-log            Disable file logging (alias: --disable-log)
+      --no-color          Disable colored output
+      --trust             Trust the project file without asking, then run it
+  -c, --gen-config        Generate a default config file
+      --self-update       Update easyutils to the latest release
+      --self-uninstall    Remove easyutils (keeps configuration, trust and logs)
+      --self-purge        Remove easyutils and its configuration, trust and logs
+  -V, --version           Print the version
+  -h, --help              Show this help message
+
+Exit status: 0 success, 1 a target failed or the project is not trusted,
+2 usage error, 78 config error, 130 interrupted by SIGINT, 143 terminated by SIGTERM.
+EOF
+}
+
+preload_config()
+{
+  local config_path value
+
+  config_path="$(std::xdg::config_file run)"
+  std::config::load_file "$config_path" || return 0
+  if [[ $DISABLE_LOG_FROM_CLI -eq 0 ]] && std::config::has_file_value core.log; then
+    std::config::get value core.log
+    if [[ $value == true ]]; then DISABLE_LOG=0; else DISABLE_LOG=1; fi
+  fi
+  std::config::get RUN_ON_ERROR core.on_error
+}
+
+find_project_config()
+{
+  local dir reason
+
+  if [[ -n $CONFIG_FILE ]]; then
+    std::fs::exists "$CONFIG_FILE" || std::cli::die "Config file not found: $CONFIG_FILE"
+    [[ ! -L $CONFIG_FILE ]] || std::cli::die "Config file is a symlink: $CONFIG_FILE"
+    CONFIG_FILE="$(cd -- "$(dirname -- "$CONFIG_FILE")" && pwd -P)/$(basename -- "$CONFIG_FILE")"
+  else
+    dir="$(pwd -P)"
+    while :; do
+      if std::fs::exists "$dir/$CONFIG_NAME"; then
+        CONFIG_FILE="$dir/$CONFIG_NAME"
+        break
+      fi
+      [[ $dir != / ]] || std::cli::die "No $CONFIG_NAME found in $(pwd -P) or any parent directory. Create one with: run --init"
+      dir="$(dirname -- "$dir")"
+    done
+  fi
+  std::fs::unsafe_reason reason "$CONFIG_FILE"
+  [[ -z $reason ]] || std::cli::die "$(printf 'Project file %s: %q' "$reason" "$CONFIG_FILE")"
+  PROJECT_DIR="$(dirname -- "$CONFIG_FILE")"
+}
+
+_run_sha256()
+{
+  if command -v sha256sum > /dev/null 2>&1; then
+    sha256sum
+  else
+    shasum -a 256
+  fi
+}
+
+_run_project_records()
+{
+  local name type sub stype value elem n i ident
+  local -a keys=() subkeys=()
+  local ref_re='^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)?$'
+  local target_re='^[A-Za-z0-9_-]+$'
+  local var_re='^[A-Z_][A-Z0-9_]*$'
+  PROJECT_RECORDS=()
+  std::toml::keys keys
+  for name in "${keys[@]}"; do
+    std::toml::type type "$name"
+    case $type in
+      string | boolean | integer | float | datetime)
+        [[ $name =~ $var_re ]] || std::cli::die "'$name' is not a variable name (use UPPER_CASE); targets need [name]"
+        std::toml::get value "$name" || std::cli::die "'$name' must be a string"
+        if [[ $type == boolean ]]; then
+          :
+        elif [[ $type != string ]]; then
+          std::cli::die "'$name' must be a string"
+        fi
+        PROJECT_RECORDS+=(var "$name" "$value")
+        ;;
+      table | implicit | inline | dotted)
+        [[ $name =~ $target_re ]] || std::cli::die "'$name' is not a valid target name"
+        std::toml::type stype "$name" default || std::cli::die "[$name] needs a default command"
+        std::toml::keys subkeys "$name"
+        local -a ordered=(default)
+        for sub in "${subkeys[@]}"; do
+          [[ $sub == default ]] || ordered+=("$sub")
+        done
+        for sub in "${ordered[@]}"; do
+          if [[ -n $sub ]] && ! [[ $sub =~ $target_re ]] && [[ $sub != default ]]; then
+            std::cli::die "[$name] '$sub' is not a valid name"
+          fi
+          ident=$name
+          if [[ $sub != default ]]; then
+            ident=$name.$sub
+          fi
+          std::toml::type stype "$name" "$sub" || std::cli::die "'$ident' must be a non-empty command or a list of target names"
+          case $stype in
+            array)
+              std::toml::len n "$name" "$sub"
+              if ((n == 0)); then
+                std::cli::die "'$ident' must be a command or a list of target names"
+              fi
+              local text=
+              for ((i = 0; i < n; i++)); do
+                std::toml::get elem "$name" "$sub" "$i" || std::cli::die "'$ident' must be a command or a list of target names"
+                [[ $elem =~ $ref_re ]] || std::cli::die "'$ident' must be a command or a list of target names"
+                text+="${text:+ }$elem"
+              done
+              PROJECT_RECORDS+=(group "$ident" "$text")
+              ;;
+            string)
+              std::toml::get value "$name" "$sub"
+              [[ -n ${value//[[:space:]]/} ]] || std::cli::die "'$ident' must be a non-empty command or a list of target names"
+              PROJECT_RECORDS+=(entry "$ident" "$value")
+              ;;
+            *)
+              std::cli::die "'$ident' must be a non-empty command or a list of target names"
+              ;;
+          esac
+        done
+        TARGET_COUNT=$((${TARGET_COUNT:-0} + 1))
+        ;;
+      *)
+        std::cli::die "'$name' must be a string"
+        ;;
+    esac
+  done
+  if ((${TARGET_COUNT:-0} == 0)); then
+    std::cli::die "defines no targets"
+  fi
+}
+
+read_project_config()
+{
+  local raw i kind id text
+  raw=$(
+    cat -- "$CONFIG_FILE"
+    printf x
+  ) || std::cli::die "Cannot read $CONFIG_FILE"
+  raw=${raw%x}
+  if [[ -n $(LC_ALL=C tr -cd '\000' < "$CONFIG_FILE") ]]; then
+    std::cli::die "$CONFIG_FILE contains NUL bytes"
+  fi
+  PROJECT_HASH=$(printf '%s' "$raw" | _run_sha256)
+  PROJECT_HASH=${PROJECT_HASH%% *}
+  std::toml::load_string "$CONFIG_FILE" "$raw" || std::cli::die "Invalid $CONFIG_FILE: $TOML_ERROR"
+  TARGET_COUNT=0
+  _run_project_records || std::cli::die "Invalid $CONFIG_FILE"
+
+  for ((i = 0; i < ${#PROJECT_RECORDS[@]}; i += 3)); do
+    kind="${PROJECT_RECORDS[i]}" id="${PROJECT_RECORDS[i + 1]}" text="${PROJECT_RECORDS[i + 2]}"
+    case "$kind" in
+      var)
+        VARS[$id]="$text"
+        VAR_ORDER+=("$id")
+        ;;
+      entry)
+        CMD[$id]="$text"
+        ORDER+=("$id")
+        NAMES[${id%%.*}]=1
+        ;;
+      group)
+        GROUP[$id]="$text"
+        CMD[$id]="[${text// /, }]"
+        ORDER+=("$id")
+        NAMES[${id%%.*}]=1
+        ;;
+    esac
+  done
+}
+
+load_project()
+{
+  find_project_config
+  read_project_config
+}
+
+is_target()
+{
+  local target="$1"
+  [[ $target =~ $TARGET_RE ]] || return 1
+  [[ -v NAMES[${target%%.*}] ]] || return 1
+  [[ -v CMD[$target] ]]
+}
+
+keys_of()
+{
+  local name="$1"
+  local id
+  local -a out=()
+  for id in "${ORDER[@]}"; do
+    if [[ ${id%%.*} == "$name" ]]; then
+      out+=("$id")
+    fi
+  done
+  printf '%s' "${out[*]}"
+}
+
+explain_unknown()
+{
+  local target="$1"
+  local name="${1%%.*}"
+
+  [[ $target =~ $TARGET_RE ]] || std::cli::usage_die "Invalid target: $target"
+  [[ -v NAMES[$name] ]] || std::cli::usage_die "Unknown target: $target (see run --list)"
+  std::cli::usage_die "Unknown target: $target (available: $(keys_of "$name"))"
+}
+
+resolve_target()
+{
+  local target="$1"
+  local depth="$2"
+  local member
+  local -a members=()
+
+  [[ $depth -le 16 ]] || std::cli::die "Target groups nest too deeply near '$target' (cycle?)"
+  is_target "$target" || explain_unknown "$target"
+  if [[ -v GROUP[$target] ]]; then
+    read -ra members <<< "${GROUP[$target]}"
+    for member in "${members[@]}"; do
+      resolve_target "$member" $((depth + 1))
+    done
+    return
+  fi
+  if [[ ! -v SEEN[$target] ]]; then
+    SEEN[$target]=1
+    RESOLVED+=("$target")
+  fi
+}
+
+split_requested()
+{
+  local word
+  local i=0
+
+  [[ ${#REQUESTED[@]} -gt 0 ]] || return 0
+  is_target "${REQUESTED[0]}" || explain_unknown "${REQUESTED[0]}"
+  TARGETS+=("${REQUESTED[0]}")
+  i=1
+  while [[ $i -lt ${#REQUESTED[@]} ]]; do
+    word="${REQUESTED[$i]}"
+    if [[ $word == "--" ]]; then
+      i=$((i + 1))
+      break
+    fi
+    is_target "$word" || break
+    TARGETS+=("$word")
+    i=$((i + 1))
+  done
+  ARGS=("${REQUESTED[@]:i}")
+}
+
+DENIED_VAR_RE='^(BASH_ENV|ENV|BASHOPTS|SHELLOPTS|PATH|IFS|PS4|PROMPT_COMMAND|GLOBIGNORE|CDPATH|HOME|SHELL|UID|EUID|PPID|LD_.*|DYLD_.*)$'
+
+check_variable_names()
+{
+  local name
+  for name in "$@"; do
+    if [[ $name =~ $DENIED_VAR_RE ]]; then
+      std::cli::die "Variable $name cannot be set from run.toml or --set: it changes how commands run."
+    fi
+  done
+}
+
+command_takes_args()
+{
+  local c=$1 last lastline
+  c=${c%"${c##*[![:space:]]}"}
+  last=${c: -1}
+  case $last in
+    '&' | '|' | ';' | $'\\') return 1 ;;
+  esac
+  lastline=${c##*$'\n'}
+  [[ $lastline != *'#'* ]]
+}
+
+apply_variables()
+{
+  local name assignment
+
+  check_variable_names "${VAR_ORDER[@]}"
+  for name in "${VAR_ORDER[@]}"; do
+    if [[ -z ${!name+x} ]]; then
+      export "$name=${VARS[$name]}"
+    fi
+  done
+  for assignment in "${SET_VARS[@]}"; do
+    export "${assignment%%=*}=${assignment#*=}"
+  done
+}
+
+list_project()
+{
+  local id name width=0 shown
+
+  if [[ ${#VAR_ORDER[@]} -gt 0 ]]; then
+    std::term::safe shown "$CONFIG_FILE"
+    printf 'Variables (%s):\n' "$shown"
+    for name in "${VAR_ORDER[@]}"; do
+      std::term::safe shown "${!name}"
+      printf '  %s%s%s = %s\n' "$STD_C_VAR" "$name" "$STD_C_RESET" "$shown"
+    done
+    printf '\n'
+  fi
+  for id in "${ORDER[@]}"; do
+    if [[ ${#id} -gt $width ]]; then
+      width=${#id}
+    fi
+  done
+  printf 'Targets:\n'
+  for id in "${ORDER[@]}"; do
+    std::term::safe shown "${CMD[$id]}"
+    printf '  %s%s%s%*s  %s\n' "$STD_C_TARGET" "$id" "$STD_C_RESET" $((width - ${#id})) "" "$shown"
+  done
+}
+
+print_targets()
+{
+  local id shown
+  for id in "${ORDER[@]}"; do
+    std::term::safe shown "${CMD[$id]}"
+    printf '%s\t%s\n' "$id" "$shown"
+  done
+}
+
+stop_children()
+{
+  local pid alive attempt
+
+  [[ $STOPPING -eq 0 ]] || return 0
+  STOPPING=1
+  trap - INT TERM
+  std::log::info "Stopping ${CHILD_LABELS[*]}"
+  for pid in "${CHILD_PIDS[@]}"; do
+    kill -TERM -- "-$pid" 2> /dev/null || true
+  done
+  for ((attempt = 0; attempt < 10; attempt++)); do
+    alive=0
+    for pid in "${CHILD_PIDS[@]}"; do
+      if kill -0 -- "-$pid" 2> /dev/null; then
+        alive=1
+      fi
+    done
+    [[ $alive -eq 1 ]] || break
+    sleep 0.3
+  done
+  for pid in "${CHILD_PIDS[@]}"; do
+    kill -KILL -- "-$pid" 2> /dev/null || true
+  done
+  wait 2> /dev/null || true
+}
+
+echo_command()
+{
+  local prefix="$1"
+  local command
+
+  std::term::safe command "$2"
+  printf '%s%s$%s %s\n' "$prefix" "$E_DIM" "$E_RESET" "$command" >&2
+}
+
+run_single()
+{
+  local id="$1"
+  local status=0 shown
+  if ((${#ARGS[@]})) && ! command_takes_args "${CMD[$id]}"; then
+    std::log::error "$id: cannot append arguments after a command that ends with an operator or a comment"
+    return 2
+  fi
+
+  shown="${CMD[$id]}$( ((${#ARGS[@]})) && printf ' %q' "${ARGS[@]}")"
+  write_log_file "Run" "$id: $shown"
+  echo_command "" "$shown"
+  "$BASH" -c "${CMD[$id]}"' "$@"' "$id" "${ARGS[@]}" || status=$?
+  return "$status"
+}
+
+run_parallel()
+{
+  local id prefix color width=0 index status rc=0
+  local -a palette=(36 35 33 32 34 31 96 95 93 92)
+
+  for id in "${RESOLVED[@]}"; do
+    CHILD_LABELS+=("$id")
+    if [[ ${#id} -gt $width ]]; then
+      width=${#id}
+    fi
+  done
+
+  trap 'stop_children; exit 130' INT
+  trap 'stop_children; exit 143' TERM
+  std::fs::tmpdir || std::cli::die "Cannot create a status directory"
+  RUN_STATUS_DIR=$_STD_TMP_OUT
+  set -m
+  std::log::info "Running ${CHILD_LABELS[*]} in parallel; Ctrl+C stops all"
+
+  for index in "${!RESOLVED[@]}"; do
+    id="${RESOLVED[$index]}"
+    write_log_file "Run" "$id: ${CMD[$id]}"
+    if [[ $COLOR_STDERR == true ]]; then
+      printf -v prefix '\033[1;%sm%-*s |\033[0m ' "${palette[index % ${#palette[@]}]}" "$width" "$id"
+    else
+      printf -v prefix '%-*s | ' "$width" "$id"
+    fi
+    echo_command "$prefix" "${CMD[$id]}"
+    if [[ $COLOR_STDOUT == true ]]; then
+      color="${palette[index % ${#palette[@]}]}"
+      printf -v prefix '\033[1;%sm%-*s |\033[0m' "$color" "$width" "$id"
+    else
+      printf -v prefix '%-*s |' "$width" "$id"
+    fi
+    (
+      trap - ERR INT TERM EXIT
+      set +e
+      if [[ $COLOR_STDOUT == true ]]; then
+        export FORCE_COLOR=1
+      fi
+      "$BASH" -c "${CMD[$id]}" "$id" 2>&1 | while IFS= read -r out_line || [[ -n $out_line ]]; do printf '%s %s\n' "$prefix" "$out_line"; done
+      status=${PIPESTATUS[0]}
+      if [[ $status -ne 0 && $status -ne 130 && $status -ne 143 ]]; then
+        printf '%s exited with status %s\n' "$prefix" "$status" >&2
+      fi
+      printf '%s' "$status" > "$RUN_STATUS_DIR/$index"
+      exit "$status"
+    ) &
+    CHILD_PIDS+=("$!")
+  done
+
+  local -a seen=()
+  local seen_count=0
+  for ((index = 0; index < ${#CHILD_PIDS[@]}; index++)); do
+    seen[index]=0
+  done
+  while ((seen_count < ${#CHILD_PIDS[@]})); do
+    wait -n 2> /dev/null || true
+    if [[ -z $(jobs -rp) ]]; then
+      break
+    fi
+    for index in "${!CHILD_PIDS[@]}"; do
+      [[ ${seen[index]} -eq 0 && -f $RUN_STATUS_DIR/$index ]] || continue
+      seen[index]=1
+      seen_count=$((seen_count + 1))
+      status=$(cat -- "$RUN_STATUS_DIR/$index")
+      write_log_file "Exit" "${CHILD_LABELS[$index]}: $status"
+      if [[ $status -ne 0 && $rc -eq 0 ]]; then
+        rc=$status
+        if [[ $RUN_ON_ERROR == stop ]]; then
+          std::log::warn "${CHILD_LABELS[$index]} failed; stopping the other targets"
+          stop_children
+        fi
+      fi
+    done
+  done
+  wait 2> /dev/null || true
+  return "$rc"
+}
+
+get_trust_store_path()
+{
+  printf '%s\n' "$(std::xdg::state_dir run)/trusted"
+}
+
+# A project file runs its commands only after the user has trusted this exact
+# content at this exact path. The store keeps one "sha256  path" line per file.
+is_trusted_project()
+{
+  local -r store="$(get_trust_store_path)"
+
+  [[ -f $store && ! -L $store && -O $store ]] || return 1
+  ! std::fs::shared_writable "$store" || return 1
+  grep -qxF -- "$PROJECT_HASH  $CONFIG_FILE" "$store"
+}
+
+record_trusted_project()
+{
+  if ((STD_DRY_RUN)); then
+    std::log::dry "record trust for this project file"
+    return 0
+  fi
+  local -r store="$(get_trust_store_path)"
+  [[ $CONFIG_FILE != *$'\n'* ]] || std::cli::die "Refusing to trust a project path that contains a newline."
+
+  (umask 077 && mkdir -p -- "${store%/*}" && printf '%s  %s\n' "$PROJECT_HASH" "$CONFIG_FILE" >> "$store") \
+    || std::cli::die "Cannot record trust in $store"
+}
+
+require_trusted_project()
+{
+  local id answer name shown mark
+  local -A running=()
+
+  check_variable_names "${VAR_ORDER[@]}"
+  if is_trusted_project; then
+    return 0
+  fi
+  if [[ $TRUST_PROJECT -eq 1 ]]; then
+    record_trusted_project
+    std::log::info "$(printf 'Trusted project file: %q' "$CONFIG_FILE")"
+    return 0
+  fi
+  if [[ ! -t 0 ]]; then
+    std::cli::die "$(printf '%q is not trusted yet. Review it with run --list, then run it once in a terminal, or add --trust.' "$CONFIG_FILE")"
+  fi
+
+  # Trust covers the whole file, so every command is shown, not only the ones this run needs.
+  printf '%q has not been trusted yet. Trusting it allows every command below; * marks what runs now:\n' "$CONFIG_FILE" >&2
+  for id in "${RESOLVED[@]}"; do
+    running[$id]=1
+  done
+  for id in "${ORDER[@]}"; do
+    mark=' '
+    [[ -z ${running[$id]-} ]] || mark='*'
+    std::term::safe shown "${CMD[$id]}"
+    printf '%s %s: %s\n' "$mark" "$id" "$shown" >&2
+  done
+  for name in "${VAR_ORDER[@]}"; do
+    printf '  variable %s = %q\n' "$name" "${VARS[$name]}" >&2
+  done
+  read -r -p 'Trust this file and run the marked commands? [y/N] ' answer || answer=
+  case "$answer" in
+    y | Y | yes | YES)
+      record_trusted_project
+      std::log::info "$(printf 'Trusted project file: %q' "$CONFIG_FILE")"
+      ;;
+    *) std::cli::die "Not trusted; nothing was run." ;;
+  esac
+}
+
+run_targets()
+{
+  local id status=0
+
+  if [[ ${EUID:-$(id -u)} -eq 0 ]]; then
+    std::cli::die "Do not run as root. Run as a regular user."
+  fi
+
+  split_requested
+  for id in "${TARGETS[@]}"; do
+    resolve_target "$id" 0
+  done
+  if [[ ${#RESOLVED[@]} -gt 1 && ${#ARGS[@]} -gt 0 ]]; then
+    std::cli::usage_die "Extra arguments only apply to a single command; '${TARGETS[*]}' runs ${#RESOLVED[@]}"
+  fi
+  if [[ $STD_DRY_RUN -eq 0 ]]; then
+    require_trusted_project
+  fi
+
+  apply_variables
+  cd -- "$PROJECT_DIR" || std::cli::die "Cannot enter project directory: $PROJECT_DIR"
+
+  if [[ $STD_DRY_RUN -eq 1 ]]; then
+    for id in "${VAR_ORDER[@]}"; do
+      std::log::dry "$id=${!id}"
+    done
+    for id in "${RESOLVED[@]}"; do
+      std::log::dry "$id: ${CMD[$id]}$( ((${#ARGS[@]})) && printf ' %q' "${ARGS[@]}")"
+    done
+    return 0
+  fi
+
+  if [[ ${#RESOLVED[@]} -eq 1 ]]; then
+    run_single "${RESOLVED[0]}" || status=$?
+  else
+    run_parallel || status=$?
+  fi
+  return "$status"
+}
+
+parse_args()
+{
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      -n | --dry-run) STD_DRY_RUN=1 ;;
+      --trust) TRUST_PROJECT=1 ;;
+      -l | --list) std::cli::set_action list ;;
+      --targets) std::cli::set_action targets ;;
+      --init) std::cli::set_action init ;;
+      -f | --file)
+        shift
+        [[ $# -gt 0 && -n $1 ]] || std::cli::usage_die "Missing value for --file."
+        CONFIG_FILE="$1"
+        ;;
+      --file=*)
+        [[ -n ${1#*=} ]] || std::cli::usage_die "Missing value for --file."
+        CONFIG_FILE="${1#*=}"
+        ;;
+      -s | --set)
+        shift
+        [[ $# -gt 0 ]] || std::cli::usage_die "Missing value for --set."
+        [[ $1 == *=* && ${1%%=*} =~ $VAR_RE ]] || std::cli::usage_die "Invalid --set value (expected NAME=VALUE): $1"
+        check_variable_names "${1%%=*}"
+        SET_VARS+=("$1")
+        ;;
+      --set=*)
+        [[ ${1#*=} == *=* && ${1#*=} =~ ^[A-Z_][A-Z0-9_]*= ]] || std::cli::usage_die "Invalid --set value (expected NAME=VALUE): ${1#*=}"
+        SET_VARS+=("${1#*=}")
+        ;;
+      --no-color)
+        NO_COLOR=1
+        # shellcheck disable=SC2034 # read by std::term::init_color
+        STD_COLOR_MODE=never
+        ;;
+      --no-log | --disable-log)
+        DISABLE_LOG=1
+        DISABLE_LOG_FROM_CLI=1
+        ;;
+      -c | --gen-config) std::cli::set_action gen-config ;;
+      --self-update) std::cli::set_action self-update ;;
+      --self-uninstall) std::cli::set_action self-uninstall ;;
+      --self-purge) std::cli::set_action self-purge ;;
+      -V | --version) std::cli::set_action version ;;
+      -h | --help) std::cli::set_action help ;;
+      --)
+        shift
+        REQUESTED+=("$@")
+        break
+        ;;
+      -*) std::cli::usage_die "Unknown option: $1" ;;
+      *)
+        if [[ -n $ACTION && $ACTION != help ]]; then
+          std::cli::usage_die "Unexpected operand for --$ACTION: $1"
+        fi
+        REQUESTED+=("$@")
+        break
+        ;;
+    esac
+    shift
+  done
+}
+
+_run_on_exit()
+{
+  local status=$?
+  write_log_footer "$status"
+  std::proc::cleanup
+}
+
+main()
+{
+  local status=0
+
+  RUN_COMMAND="$(format_command "$0" "$@")"
+  parse_args "$@"
+  init_colors
+  std::term::init_color
+  if [[ -z $ACTION && ${#REQUESTED[@]} -eq 0 ]]; then
+    ACTION="list"
+  fi
+  case "$ACTION" in
+    help)
+      usage
+      exit 0
+      ;;
+    version)
+      std::version::print
+      exit 0
+      ;;
+    self-update | self-uninstall | self-purge) std::self::run "${ACTION#self-}" ;;
+  esac
+  ((STD_DRY_RUN)) || std::xdg::migrate_legacy run
+  case "$ACTION" in
+    targets | list | init | gen-config) DISABLE_LOG=1 ;;
+    *) preload_config ;;
+  esac
+  init_logging || true
+  write_log_header
+  trap _run_on_exit EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'on_err "$?" "${LINENO}" "${BASH_COMMAND}"' ERR
+
+  case "$ACTION" in
+    gen-config)
+      std::config::write_default "$(std::xdg::config_file run)" << 'CONFIG'
+schema = 1
+
+[core]
+log = true
+on_error = "continue"
+CONFIG
+      exit 0
+      ;;
+    init)
+      init_project_config
+      exit 0
+      ;;
+    targets)
+      trap - ERR
+      load_project 2> /dev/null
+      print_targets
+      exit 0
+      ;;
+    list)
+      load_project
+      apply_variables
+      list_project
+      exit 0
+      ;;
+    "") ;;
+    *) std::cli::die "Internal error: unsupported action '$ACTION'" ;;
+  esac
+
+  load_project
+  run_targets || status=$?
+  trap - ERR
+  return "$status"
+}
+
+main "$@"

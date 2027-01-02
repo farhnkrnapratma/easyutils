@@ -1,0 +1,759 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2034,SC2209
+
+# SPDX-FileCopyrightText: 2026 Farhan Kurnia Pratama
+#
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+# The library is found before anything else, in POSIX sh so that the bash check
+# in std/boot.sh still gets to report a wrong shell.
+STD_TOOL=rnm
+_eu=$0
+while [ -L "$_eu" ]; do
+  _eu_link=$(readlink -- "$_eu")
+  case $_eu_link in
+    /*) _eu=$_eu_link ;;
+    *) _eu=$(dirname -- "$_eu")/$_eu_link ;;
+  esac
+done
+_eu=$(cd -P -- "$(dirname -- "$_eu")" && pwd)
+for _eu_lib in "$_eu/../lib" "$_eu/../share/easyutils/current/lib" "$_eu/../share/easyutils/lib" ""; do
+  [ -f "$_eu_lib/std/boot.sh" ] && break
+done
+if [ -z "$_eu_lib" ]; then
+  printf '%s: easyutils library not found\n' "$STD_TOOL" >&2
+  exit 1
+fi
+# shellcheck source=../lib/std/boot.sh
+. "$_eu_lib/std/boot.sh"
+std::core::import term log cli fs proc lock xdg self version toml config journal rnm/core
+SCRIPT_PATH=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/${BASH_SOURCE[0]##*/}
+export LC_ALL=C
+
+std::cli::refuse_root
+
+XDG_CONFIG_HOME=$(std::xdg::config_home)
+XDG_STATE_HOME=$(std::xdg::state_home)
+RNM_CONFIG=$(std::xdg::config_file rnm)
+RNM_STATE_DIR=$(std::xdg::state_dir rnm)
+RNM_JOURNAL_DIR=$RNM_STATE_DIR/journal
+
+ACTION=run
+STD_ACTION_DEFAULT=run
+STD_DRY_RUN=0
+STD_COLOR_MODE=auto
+CLI_STYLE=
+ROLLBACK_ID=
+ROLLBACK_SET=0
+TARGET=
+FORCE=0
+STOP=0
+RNM_STYLE=kebab
+RNM_ON_ERROR=continue
+RNM_KEEP=20
+RNM_LOG_ENABLED=1
+RNM_LOG_RETENTION=14
+RNM_EXCLUDE=('.*' 'LICENSE*' 'README*')
+RNM_INCLUDE=()
+
+std::config::define schema int 1
+std::config::define core.log bool true
+std::config::define core.log_retention int 14
+std::config::define core.color enum auto auto always never
+std::config::define core.on_error enum continue continue stop
+std::config::define rnm.case enum kebab kebab snake camel pascal screaming_snake kebab-case snake-case camel-case pascal-case screaming-snake-case
+std::config::define rnm.filter.exclude strarray '.* LICENSE* README*'
+std::config::define rnm.filter.include strarray ''
+std::config::define rnm.history.keep int 20
+std::config::alias case rnm.case
+std::config::alias exclude rnm.filter.exclude
+std::config::alias include rnm.filter.include
+std::config::alias disable-log core.log 1
+CFG_ENV_PREFIX=RNM_CFG
+
+usage()
+{
+  cat << USAGE
+Usage: rnm [OPTIONS] DIRECTORY
+       rnm --rollback [ID|last] [-n]
+       rnm --history
+
+Rename files and directories under DIRECTORY to one case style. Entries are
+renamed deepest first, so every planned path stays valid. Each run records a
+journal that --rollback uses to restore the original names.
+
+Case styles (default kebab):
+  --kebab-case  --snake-case  --camel-case  --pascal-case  --screaming-snake-case
+
+Options:
+  -n, --dry-run        print the plan and change nothing
+      --rollback [ID]  restore a previous run (default: last)
+      --history        list recorded runs
+      --force          with --rollback, restore even when identities differ
+      --no-log         do not write log files (alias: --disable-log)
+      --no-color       same as --color never
+      --config FILE    read settings from FILE
+  -c, --gen-config     write a default config (never overwrites)
+      --self-update    update easyutils to the latest release
+      --self-uninstall remove easyutils (keeps configuration and journals)
+      --self-purge     remove easyutils and its configuration, journals and logs
+  -V, --version        print the version
+  -h, --help           show this help
+
+Exit status: 0 success, 1 failure or conflict, 2 usage error, 78 config error,
+130 interrupted by SIGINT, 143 terminated by SIGTERM.
+USAGE
+}
+
+_rnm_parse_args()
+{
+  local -a args=()
+  local i=0 arg
+  std::cli::parse_bundled args "$@"
+  while ((i < ${#args[@]})); do
+    arg=${args[i]}
+    case $arg in
+      -n | --dry-run) STD_DRY_RUN=1 ;;
+      -d)
+        printf 'rnm: warning: -d is deprecated, use -n or --dry-run\n' >&2
+        STD_DRY_RUN=1
+        ;;
+      --kebab-case) CLI_STYLE=kebab ;;
+      --snake-case) CLI_STYLE=snake ;;
+      --camel-case) CLI_STYLE=camel ;;
+      --pascal-case) CLI_STYLE=pascal ;;
+      --screaming-snake-case) CLI_STYLE=screaming_snake ;;
+      --rollback)
+        std::cli::set_action rollback
+        if [[ ${args[i + 1]-} != -* && -n ${args[i + 1]-} ]]; then
+          i=$((i + 1))
+          ROLLBACK_ID=${args[i]}
+        fi
+        ;;
+      --history) std::cli::set_action history ;;
+      --force) FORCE=1 ;;
+      --no-log | --disable-log) RNM_LOG_ENABLED=0 ;;
+      --no-color) STD_COLOR_MODE=never ;;
+      --config)
+        i=$((i + 1))
+        [[ -n ${args[i]-} ]] || std::cli::usage_die "--config needs a file"
+        RNM_CONFIG=${args[i]}
+        ;;
+      --color)
+        i=$((i + 1))
+        case ${args[i]-} in
+          auto | always | never) STD_COLOR_MODE=${args[i]} ;;
+          *) std::cli::usage_die "--color must be auto, always or never" ;;
+        esac
+        ;;
+      -c | --gen-config) std::cli::set_action gen-config ;;
+      --self-update) std::cli::set_action self-update ;;
+      --self-uninstall) std::cli::set_action self-uninstall ;;
+      --self-purge) std::cli::set_action self-purge ;;
+      -V | --version)
+        std::version::print
+        exit 0
+        ;;
+      -h | --help)
+        usage
+        exit 0
+        ;;
+      --)
+        i=$((i + 1))
+        if ((i < ${#args[@]})); then
+          TARGET=${args[i]}
+        fi
+        ;;
+      -*) std::cli::usage_die "unknown option: $arg" ;;
+      *)
+        if [[ -n $TARGET ]]; then
+          std::cli::usage_die "only one directory may be given"
+        fi
+        TARGET=$arg
+        ;;
+    esac
+    i=$((i + 1))
+  done
+}
+
+_rnm_load_config()
+{
+  local value
+  # A missing file still lets RNM_CFG_* variables and the defaults apply.
+  std::config::load_file "$RNM_CONFIG" || true
+  std::config::get value rnm.case
+  RNM_STYLE=$value
+  std::config::list_get RNM_EXCLUDE rnm.filter.exclude
+  std::config::list_get RNM_INCLUDE rnm.filter.include
+  std::config::get RNM_KEEP rnm.history.keep
+  std::config::get RNM_ON_ERROR core.on_error
+  if std::config::has_value core.log; then
+    std::config::get value core.log
+    if [[ $value == true ]]; then RNM_LOG_ENABLED=1; else RNM_LOG_ENABLED=0; fi
+  fi
+  std::config::get RNM_LOG_RETENTION core.log_retention
+  if [[ $STD_COLOR_MODE == auto ]]; then
+    std::config::get STD_COLOR_MODE core.color
+  fi
+}
+
+_rnm_normalize_style()
+{
+  case $1 in
+    kebab | kebab-case) _RNM_STYLE_N=kebab ;;
+    snake | snake-case) _RNM_STYLE_N=snake ;;
+    camel | camel-case) _RNM_STYLE_N=camel ;;
+    pascal | pascal-case) _RNM_STYLE_N=pascal ;;
+    screaming_snake | screaming-snake-case | screaming_snake_case) _RNM_STYLE_N=screaming_snake ;;
+    *) std::cli::usage_die "unknown case style: $1" ;;
+  esac
+}
+
+_rnm_identity()
+{
+  local path=$1
+  _RNM_IDENT=$(stat -c '%d:%i' -- "$path" 2> /dev/null || stat -f '%d:%i' -- "$path" 2> /dev/null) || _RNM_IDENT=
+}
+
+_rnm_exists()
+{
+  [[ -e $1 || -L $1 ]]
+}
+
+_rnm_path_excluded()
+{
+  local rel=$1 part
+  local -a parts
+  IFS=/ read -r -a parts <<< "$rel"
+  for part in "${parts[@]}"; do
+    if rnm::core::excluded "$part"; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+_rnm_collect()
+{
+  local root=$1 rec id type path rel depth rest tmp_list root_dev
+  local -a ids=() types=() paths=()
+  root_dev=$(stat -c '%d' -- "$root" 2> /dev/null || stat -f '%d' -- "$root")
+  std::fs::tmpfile || std::cli::die "cannot create a temporary file"
+  tmp_list=$_STD_TMP_OUT
+  if ! find "$root" -xdev -mindepth 1 -printf '%D:%i\t%y\t%p\0' > "$tmp_list" 2> /dev/null; then
+    if ! find "$root" -xdev -mindepth 1 -print0 > "$tmp_list" 2> /dev/null; then
+      rm -f -- "$tmp_list"
+      std::cli::die "cannot list $root"
+    fi
+    local plain=1
+  fi
+  _RNM_ENTRY_DEPTH=()
+  _RNM_ENTRY_TYPE=()
+  _RNM_ENTRY_ID=()
+  _RNM_ENTRY_PATH=()
+  while IFS= read -r -d '' rec; do
+    if [[ -z ${plain-} ]]; then
+      id=${rec%%$'\t'*}
+      rest=${rec#*$'\t'}
+      type=${rest%%$'\t'*}
+      path=${rest#*$'\t'}
+    else
+      path=$rec
+      _rnm_identity "$path"
+      id=$_RNM_IDENT
+      if [[ -L $path ]]; then
+        type=l
+      elif [[ -d $path ]]; then
+        type=d
+      else
+        type=f
+      fi
+    fi
+    rel=${path#"$root"/}
+    if _rnm_path_excluded "$rel"; then
+      continue
+    fi
+    if [[ ${id%%:*} != "$root_dev" ]]; then
+      continue
+    fi
+    depth=${path//[!\/]/}
+    _RNM_ENTRY_DEPTH+=("${#depth}")
+    _RNM_ENTRY_TYPE+=("$type")
+    _RNM_ENTRY_ID+=("$id")
+    _RNM_ENTRY_PATH+=("$path")
+  done < "$tmp_list"
+  rm -f -- "$tmp_list"
+}
+
+_rnm_plan()
+{
+  local root=$1 style=$2
+  local -A planned=()
+  local -A by_depth=()
+  local -a levels=()
+  local i d idx type id path name parent new base ext cand key n suffix kind tmp seq=0 src_ident
+  PLAN_KIND=()
+  PLAN_SRC=()
+  PLAN_DST=()
+  PLAN_TMP=()
+  PLAN_INO=()
+  _rnm_collect "$root" || return 1
+  local max=0
+  for ((i = 0; i < ${#_RNM_ENTRY_PATH[@]}; i++)); do
+    d=${_RNM_ENTRY_DEPTH[i]}
+    by_depth[$d]+="$i "
+    if ((d > max)); then
+      max=$d
+    fi
+  done
+  for ((d = max; d >= 1; d--)); do
+    [[ -n ${by_depth[$d]-} ]] || continue
+    for idx in ${by_depth[$d]}; do
+      type=${_RNM_ENTRY_TYPE[idx]}
+      id=${_RNM_ENTRY_ID[idx]}
+      path=${_RNM_ENTRY_PATH[idx]}
+      name=${path##*/}
+      parent=${path%/*}
+      case $type in
+        f) rnm::core::new_name "$style" "$name" file || continue ;;
+        *) rnm::core::new_name "$style" "$name" dir || continue ;;
+      esac
+      new=$_RNM_NEWNAME
+      base=$_RNM_BASE
+      ext=$_RNM_EXT
+      if [[ $new == "$name" ]]; then
+        continue
+      fi
+      src_ident=$id
+      n=0
+      suffix=
+      kind=rename
+      while :; do
+        cand=$parent/$base$suffix$ext
+        key=${cand,,}
+        if [[ -n ${planned[$key]+x} ]]; then
+          n=$((n + 1))
+          suffix="-$n"
+          continue
+        fi
+        if _rnm_exists "$cand"; then
+          _rnm_identity "$cand"
+          if [[ -n $src_ident && $_RNM_IDENT == "$src_ident" ]]; then
+            kind=case
+            break
+          fi
+          n=$((n + 1))
+          suffix="-$n"
+          continue
+        fi
+        break
+      done
+      planned[$key]=1
+      seq=$((seq + 1))
+      tmp=
+      if [[ $kind == case ]]; then
+        tmp=$parent/.rnm-tmp.$seq.$$
+        if _rnm_exists "$tmp"; then
+          std::cli::die "temporary name already exists: $tmp"
+        fi
+      fi
+      PLAN_KIND[seq]=$kind
+      PLAN_SRC[seq]=$path
+      PLAN_DST[seq]=$cand
+      PLAN_TMP[seq]=$tmp
+      PLAN_INO[seq]=$src_ident
+    done
+  done
+  PLAN_COUNT=$seq
+}
+
+_rnm_print_plan()
+{
+  local seq src dst
+  for ((seq = 1; seq <= PLAN_COUNT; seq++)); do
+    std::term::safe src "${PLAN_SRC[seq]}"
+    std::term::safe dst "${PLAN_DST[seq]}"
+    if [[ ${PLAN_KIND[seq]} == case ]]; then
+      printf '[case]   %s -> %s\n' "$src" "$dst"
+    else
+      printf '[rename] %s -> %s\n' "$src" "$dst"
+    fi
+  done
+}
+
+_rnm_write_journal_header()
+{
+  std::journal::put RNMJ 1 "$_RNM_RUN_ID" "$(date +%s)" "$TARGET" "$RNM_STYLE_RESOLVED"
+  local seq
+  for ((seq = 1; seq <= PLAN_COUNT; seq++)); do
+    std::journal::put P "$seq" "${PLAN_KIND[seq]}" "${PLAN_SRC[seq]}" "${PLAN_DST[seq]}" "${PLAN_TMP[seq]}" "${PLAN_INO[seq]}"
+  done
+  std::journal::sync
+}
+
+_rnm_run_steps()
+{
+  local seq done_count=0 failed=0 rc
+  for ((seq = 1; seq <= PLAN_COUNT; seq++)); do
+    if ((STOP)); then
+      break
+    fi
+    if [[ ${PLAN_KIND[seq]} == case ]]; then
+      std::journal::put S "$seq"
+      if ! mv -- "${PLAN_SRC[seq]}" "${PLAN_TMP[seq]}" 2> /dev/null; then
+        std::log::error "cannot rename $(std::term::show "${PLAN_SRC[seq]}")"
+        failed=$((failed + 1))
+        [[ $RNM_ON_ERROR == stop ]] && break
+        continue
+      fi
+      std::journal::put T "$seq"
+      if ! mv -n -- "${PLAN_TMP[seq]}" "${PLAN_DST[seq]}" 2> /dev/null || _rnm_exists "${PLAN_TMP[seq]}"; then
+        std::log::error "cannot rename $(std::term::show "${PLAN_TMP[seq]}") to $(std::term::show "${PLAN_DST[seq]}")"
+        mv -n -- "${PLAN_TMP[seq]}" "${PLAN_SRC[seq]}" 2> /dev/null || true
+        failed=$((failed + 1))
+        [[ $RNM_ON_ERROR == stop ]] && break
+        continue
+      fi
+    else
+      if _rnm_exists "${PLAN_DST[seq]}"; then
+        std::log::error "destination appeared, not overwriting: $(std::term::show "${PLAN_DST[seq]}")"
+        failed=$((failed + 1))
+        [[ $RNM_ON_ERROR == stop ]] && break
+        continue
+      fi
+      std::journal::put S "$seq"
+      if ! mv -n -- "${PLAN_SRC[seq]}" "${PLAN_DST[seq]}" 2> /dev/null || _rnm_exists "${PLAN_SRC[seq]}"; then
+        std::log::error "cannot rename $(std::term::show "${PLAN_SRC[seq]}")"
+        failed=$((failed + 1))
+        [[ $RNM_ON_ERROR == stop ]] && break
+        continue
+      fi
+    fi
+    std::journal::put D "$seq"
+    done_count=$((done_count + 1))
+    if ((done_count % 200 == 0)); then
+      std::journal::sync
+    fi
+  done
+  _RNM_DONE=$done_count
+  _RNM_FAILED=$failed
+  rc=0
+  if ((STOP)); then
+    rc=130
+  elif ((failed)); then
+    rc=1
+  fi
+  return "$rc"
+}
+
+_rnm_on_signal()
+{
+  STOP=1
+}
+
+_rnm_open_journal_dir()
+{
+  std::fs::ensure_private_dir "$XDG_STATE_HOME"
+  std::fs::ensure_private_dir "$RNM_STATE_DIR"
+  std::fs::ensure_private_dir "$RNM_JOURNAL_DIR"
+}
+
+_rnm_prune_journals()
+{
+  local -a all=()
+  local f
+  shopt -s nullglob
+  all=("$RNM_JOURNAL_DIR"/*.jnl)
+  shopt -u nullglob
+  local count=${#all[@]}
+  if ((count > RNM_KEEP)); then
+    local drop=$((count - RNM_KEEP))
+    for ((i = 0; i < drop; i++)); do
+      rm -f -- "${all[i]}"
+    done
+  fi
+}
+
+_rnm_run()
+{
+  local root
+  if [[ -z $TARGET ]]; then
+    std::cli::usage_die "a directory is required"
+  fi
+  if [[ ! -d $TARGET ]]; then
+    std::cli::die "not a directory: $TARGET"
+  fi
+  root=$(cd -- "$TARGET" && pwd -P)
+  case $root in
+    / | "$(cd -- "$HOME" && pwd -P)") std::cli::die "refusing to rename inside $root" ;;
+  esac
+  if ((STD_DRY_RUN == 0)); then
+    _rnm_open_journal_dir
+    std::lock::acquire "$RNM_STATE_DIR/rnm.lock"
+  fi
+  RNM_STYLE_RESOLVED=$RNM_STYLE
+  if [[ -n $CLI_STYLE ]]; then
+    RNM_STYLE_RESOLVED=$CLI_STYLE
+  fi
+  _rnm_normalize_style "$RNM_STYLE_RESOLVED"
+  local style=$_RNM_STYLE_N
+  RNM_STYLE_RESOLVED=$style
+  std::log::info "scanning $root"
+  _rnm_plan "$root" "$style" || std::cli::die "planning failed"
+  if ((PLAN_COUNT == 0)); then
+    std::log::ok "nothing to rename"
+    return 0
+  fi
+  _rnm_print_plan
+  if ((STD_DRY_RUN)); then
+    std::log::info "dry run: $PLAN_COUNT rename(s) planned, nothing changed"
+    return 0
+  fi
+  if ((RNM_LOG_ENABLED)); then
+    STD_LOGFILE=$RNM_STATE_DIR/rnm-$(date +%Y%m%d).log
+    (umask 077 && : >> "$STD_LOGFILE")
+    find "$RNM_STATE_DIR" -maxdepth 1 -name 'rnm-*.log' -mtime +"$RNM_LOG_RETENTION" -delete 2> /dev/null || true
+  fi
+  std::journal::open_new "$RNM_JOURNAL_DIR" || std::cli::die "cannot open journal in $RNM_JOURNAL_DIR"
+  # The ID is the journal's file name, so --rollback ID always finds the journal it names.
+  _RNM_RUN_ID=${_JOURNAL_PATH##*/}
+  _RNM_RUN_ID=${_RNM_RUN_ID%.jnl}
+  trap '_rnm_on_signal' INT TERM HUP
+  trap std::proc::cleanup EXIT
+  _rnm_write_journal_header
+  local rc=0
+  _rnm_run_steps || rc=$?
+  std::journal::put E "$rc"
+  std::journal::sync
+  std::journal::close
+  if ((rc == 130)); then
+    std::log::warn "interrupted after $_RNM_DONE of $PLAN_COUNT; undo with: rnm --rollback $_RNM_RUN_ID"
+    exit 130
+  fi
+  std::log::info "journal $_RNM_RUN_ID: $_RNM_DONE renamed, $_RNM_FAILED failed"
+  _rnm_prune_journals
+  return "$rc"
+}
+
+_rnm_history()
+{
+  local f id status
+  local -a files=()
+  shopt -s nullglob
+  files=("$RNM_JOURNAL_DIR"/*.jnl)
+  shopt -u nullglob
+  if ((${#files[@]} == 0)); then
+    std::log::info "no recorded runs"
+    return 0
+  fi
+  for f in "${files[@]}"; do
+    if std::journal::read "$f"; then
+      id=$(basename -- "$f" .jnl)
+      status=${JOURNAL_FOOTER:-incomplete}
+      printf '%s  %-22s %5d step(s)  %s\n' "$id" "${JOURNAL_HEADER[3]}" "${#JOURNAL_ORDER[@]}" "$status"
+    fi
+  done
+}
+
+_rnm_resolve_journal()
+{
+  local f id
+  local -a files=()
+  shopt -s nullglob
+  files=("$RNM_JOURNAL_DIR"/*.jnl)
+  shopt -u nullglob
+  if [[ -z $ROLLBACK_ID || $ROLLBACK_ID == last ]]; then
+    if ((${#files[@]} == 0)); then
+      std::cli::die "no recorded runs to roll back"
+    fi
+    _RNM_JOURNAL=${files[${#files[@]} - 1]}
+    return 0
+  fi
+  for f in "${files[@]}"; do
+    id=$(basename -- "$f" .jnl)
+    if [[ $id == "$ROLLBACK_ID" || $id == *"$ROLLBACK_ID" ]]; then
+      _RNM_JOURNAL=$f
+      return 0
+    fi
+  done
+  std::cli::die "no recorded run matches: $ROLLBACK_ID"
+}
+
+_rnm_dry_path()
+{
+  local -n _rdp_out=$1
+  local j
+  _rdp_out=$2
+  for ((j = ${#_RNM_DRY_FROM[@]} - 1; j >= 0; j--)); do
+    if [[ $_rdp_out == "${_RNM_DRY_FROM[j]}"/* ]]; then
+      _rdp_out=${_RNM_DRY_TO[j]}${_rdp_out#"${_RNM_DRY_FROM[j]}"}
+    fi
+  done
+}
+
+_rnm_rollback()
+{
+  local seq src dst tmp kind ino ident srcx dstx tmpx outcome shown_dst shown_src conflicts=0 restored=0 already=0 ok from
+  local srcp dstp tmpp
+  local -a _RNM_DRY_FROM=() _RNM_DRY_TO=()
+  _rnm_resolve_journal
+  if ! std::journal::read "$_RNM_JOURNAL"; then
+    std::cli::die "$JOURNAL_ERROR"
+  fi
+  local root=${JOURNAL_HEADER[3]}
+  std::log::info "rolling back ${JOURNAL_HEADER[1]} in $root"
+  if ((STD_DRY_RUN == 0)); then
+    std::lock::acquire "$RNM_STATE_DIR/rnm.lock"
+    std::journal::open_append "$_RNM_JOURNAL" || std::cli::die "cannot open journal: $_RNM_JOURNAL"
+  fi
+  local i
+  for ((i = ${#JOURNAL_ORDER[@]} - 1; i >= 0; i--)); do
+    seq=${JOURNAL_ORDER[i]}
+    kind=${JOURNAL_KIND[seq]}
+    src=${JOURNAL_SRC[seq]}
+    dst=${JOURNAL_DST[seq]}
+    tmp=${JOURNAL_TMP[seq]}
+    ino=${JOURNAL_INO[seq]}
+    srcp=$src dstp=$dst tmpp=$tmp
+    # A dry run moves no parent, so look where earlier restores left its children.
+    if ((STD_DRY_RUN)); then
+      _rnm_dry_path srcp "$src"
+      _rnm_dry_path dstp "$dst"
+      _rnm_dry_path tmpp "$tmp"
+    fi
+    srcx=0
+    dstx=0
+    tmpx=0
+    _rnm_exists "$srcp" && srcx=1
+    _rnm_exists "$dstp" && dstx=1
+    if [[ -n $tmp ]]; then
+      _rnm_exists "$tmpp" && tmpx=1
+    fi
+    outcome=
+    if [[ $kind == case ]]; then
+      if ((tmpx && ! dstx && ! srcx)); then
+        outcome=move-tmp
+      elif ((dstx && ! srcx && ! tmpx)); then
+        outcome=move-dst
+      elif ((srcx && ! dstx && ! tmpx)); then
+        outcome=original
+      fi
+    else
+      if ((dstx && ! srcx)); then
+        outcome=move-dst
+      elif ((srcx && ! dstx)); then
+        outcome=original
+      fi
+    fi
+    if [[ $outcome == move-dst || $outcome == move-tmp ]]; then
+      _rnm_identity "$([[ $outcome == move-tmp ]] && echo "$tmpp" || echo "$dstp")"
+      ident=$_RNM_IDENT
+      if [[ $ident != "$ino" ]] && ((FORCE == 0)); then
+        std::log::error "identity changed, not restoring: $(std::term::show "$dst")"
+        outcome=conflict-identity
+      fi
+    fi
+    case $outcome in
+      original)
+        already=$((already + 1))
+        ;;
+      move-dst | move-tmp)
+        if ((STD_DRY_RUN)); then
+          std::term::safe shown_dst "$dst"
+          std::term::safe shown_src "$src"
+          printf '[restore] %s -> %s\n' "$shown_dst" "$shown_src"
+          _RNM_DRY_FROM+=("$src")
+          _RNM_DRY_TO+=("$([[ $outcome == move-tmp ]] && echo "$tmp" || echo "$dst")")
+          restored=$((restored + 1))
+          continue
+        fi
+        ok=1
+        from=$dst
+        [[ $outcome == move-dst ]] || from=$tmp
+        # -n and the check after it keep a file that appeared at the original name since the check above.
+        if ! mv -n -- "$from" "$src" 2> /dev/null || _rnm_exists "$from"; then
+          ok=0
+        fi
+        if ((ok)); then
+          restored=$((restored + 1))
+          std::journal::put R "$seq" restored
+        else
+          std::log::error "cannot restore $(std::term::show "$src")"
+          conflicts=$((conflicts + 1))
+          std::journal::put R "$seq" failed
+        fi
+        ;;
+      *)
+        if [[ -z $outcome ]]; then
+          if ((srcx && dstx)); then
+            outcome=conflict-both
+          else
+            outcome=conflict-missing
+          fi
+        fi
+        std::log::error "conflict ($outcome): $(std::term::show "$src")"
+        conflicts=$((conflicts + 1))
+        ;;
+    esac
+  done
+  if ((STD_DRY_RUN)); then
+    std::log::info "dry run: $restored would be restored, $already already original, $conflicts conflict(s)"
+    return $((conflicts > 0))
+  fi
+  std::journal::put X "$conflicts"
+  std::journal::sync
+  exec {_JOURNAL_FD}>&-
+  std::log::info "rollback: $restored restored, $already already original, $conflicts conflict(s)"
+  ((conflicts == 0))
+}
+
+_rnm_gen_config()
+{
+  std::config::write_default "$RNM_CONFIG" << 'CONFIG'
+schema = 1
+
+[core]
+log = true
+log_retention = 14
+on_error = "continue"
+
+[rnm]
+case = "kebab"
+
+[rnm.filter]
+exclude = [".*", "LICENSE*", "README*"]
+include = []
+
+[rnm.history]
+keep = 20
+CONFIG
+}
+
+main()
+{
+  _rnm_parse_args "$@"
+  case $ACTION in
+    gen-config)
+      _rnm_gen_config
+      return 0
+      ;;
+    self-update | self-uninstall | self-purge)
+      std::self::run "${ACTION#self-}"
+      ;;
+  esac
+  ((STD_DRY_RUN)) || std::xdg::migrate_legacy rnm
+  _rnm_load_config
+  std::xdg::warn_legacy "$RNM_STATE_DIR" "$XDG_CONFIG_HOME/rnm"
+  STD_QUIET=0
+  std::term::init_color
+  case $ACTION in
+    history)
+      _rnm_history
+      return 0
+      ;;
+    rollback) _rnm_rollback ;;
+    run) _rnm_run ;;
+  esac
+}
+
+main "$@"

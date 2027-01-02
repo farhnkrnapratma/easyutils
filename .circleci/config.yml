@@ -1,0 +1,295 @@
+version: 2.1
+
+executors:
+  nix:
+    docker:
+      - image: cimg/base:current
+    resource_class: medium
+    environment:
+      NIX_CONFIG: "experimental-features = nix-command flakes\nsandbox = false"
+
+commands:
+  setup-nix:
+    steps:
+      - run:
+          name: Install Nix
+          command: |
+            curl -fsSL -o "$HOME/nix-install" https://releases.nixos.org/nix/nix-2.36.0/install
+            echo "8388dfd4d3c3a0c2dc79f764d453eafcc244255f47c93c1958f4775af22f0353  $HOME/nix-install" | sha256sum -c -
+            sh "$HOME/nix-install" --no-daemon --no-channel-add
+            echo 'export PATH="$HOME/.nix-profile/bin:$PATH"' >> "$BASH_ENV"
+  setup-bun:
+    steps:
+      - run:
+          name: Install bun
+          command: |
+            curl -fsSL https://bun.sh/install | bash -s "bun-v1.5.0"
+            ln -sf "$HOME/.bun/bin/bun" "$HOME/.bun/bin/bunx"
+            echo 'export PATH="$HOME/.bun/bin:$PATH"' >> "$BASH_ENV"
+  setup-trufflehog:
+    steps:
+      - run:
+          name: Install trufflehog
+          command: |
+            base=https://github.com/trufflesecurity/trufflehog/releases/download/v3.99.8
+            curl -fsSL -o "$HOME/trufflehog.tar.gz" "$base/trufflehog_3.99.8_linux_amd64.tar.gz"
+            curl -fsSL -o "$HOME/trufflehog.sums" "$base/trufflehog_3.99.8_checksums.txt"
+            (cd "$HOME" && grep ' trufflehog_3.99.8_linux_amd64.tar.gz$' trufflehog.sums | awk '{print $1"  trufflehog.tar.gz"}' | sha256sum -c -)
+            mkdir -p "$HOME/.local/bin"
+            tar -xzf "$HOME/trufflehog.tar.gz" -C "$HOME/.local/bin" trufflehog
+            echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$BASH_ENV"
+
+jobs:
+  release-gate-test:
+    docker:
+      - image: cimg/base:current
+    resource_class: small
+    steps:
+      - checkout
+      - setup-bun
+      - run: bun test scripts/
+
+  release-gate:
+    docker:
+      - image: cimg/base:current
+    resource_class: small
+    steps:
+      - checkout
+      - setup-bun
+      - run:
+          name: Fetch every release tag
+          command: git fetch --quiet --force --tags origin
+      - run:
+          name: Check the tag against the release standard
+          command: bun scripts/release-gate.ts "$CIRCLE_TAG" --notes notes.md
+      - persist_to_workspace:
+          root: .
+          paths: [notes.md]
+
+  reuse:
+    docker:
+      - image: cimg/python:3.12
+    resource_class: small
+    steps:
+      - checkout
+      - run: pip install --quiet reuse==6.3.0
+      - run: reuse lint
+
+  nix:
+    executor: nix
+    steps:
+      - checkout
+      - setup-nix
+      - run:
+          name: nix flake check (formatting, shellcheck, man pages, package, tests)
+          command: nix flake check -L
+
+  test:
+    parameters:
+      image:
+        type: string
+    docker:
+      - image: << parameters.image >>
+    resource_class: medium
+    steps:
+      - run:
+          name: Install test dependencies
+          shell: /bin/sh
+          command: |
+            if command -v apt-get > /dev/null; then
+              apt-get update -qq
+              DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+                bash git openssh-client ca-certificates curl gnupg python3 procps util-linux rsync diffutils gawk
+            elif command -v dnf > /dev/null; then
+              dnf install -y -q git openssh-clients curl gnupg2 python3 procps-ng util-linux rsync diffutils gawk findutils tar gzip which
+            elif command -v zypper > /dev/null; then
+              zypper -n -q install git openssh-clients curl gpg2 python3 procps util-linux rsync diffutils gawk findutils tar gzip which shadow
+            elif command -v pacman > /dev/null; then
+              pacman -Syu --noconfirm --quiet git openssh curl gnupg python procps-ng util-linux rsync diffutils gawk findutils tar gzip which
+            else
+              apk add --no-cache bash git openssh-client curl gnupg python3 procps util-linux rsync diffutils gawk coreutils findutils grep sed tar gzip
+            fi
+            if command -v useradd > /dev/null; then useradd -m tester; else adduser -D tester; fi
+      - checkout:
+          path: /home/tester/work
+      - run:
+          name: Tests (as a regular user; the tools refuse root)
+          shell: /bin/sh
+          command: |
+            chown -R tester /home/tester/work
+            su tester -s /bin/sh -c 'cd /home/tester/work && bash --version | head -1 && bash tests/run.sh'
+
+  secrets:
+    docker:
+      - image: cimg/base:current
+    resource_class: small
+    steps:
+      - setup-trufflehog
+      - run:
+          name: Scan history
+          command: |
+            git clone --quiet "https://github.com/farhnkrnapratma/easyutils.git" "$HOME/scan"
+            trufflehog git "file://$HOME/scan" --results=verified --fail --no-update
+
+  changelog:
+    docker:
+      - image: cimg/base:current
+    resource_class: small
+    steps:
+      - checkout
+      - run:
+          name: Install git-cliff 2.14.2
+          command: |
+            f=git-cliff-2.14.2-x86_64-unknown-linux-musl.tar.gz
+            curl -fsSLO "https://github.com/orhun/git-cliff/releases/download/v2.14.2/$f"
+            echo "95b0c55ab3e351ca7c0285fbbde8f1e8c42906466a173e6884f5c7ca814523bda44cbd4ab26b0aa28cace4c02c5ee6b553e9742bd9d7df47a73b9ef58ea429a9  $f" | sha512sum -c -
+            mkdir -p ~/bin && tar -xzf "$f" -C ~/bin --strip-components=1 --wildcards '*/git-cliff'
+      - run:
+          name: Check cliff.toml against CHANGELOG.md and draft the next section
+          command: |
+            git fetch --force --tags origin
+            cp CHANGELOG.md /tmp/CHANGELOG.md
+            ~/bin/git-cliff --unreleased --tag v99.0.0 --prepend /tmp/CHANGELOG.md
+            # A header that drifted from cliff.toml is not removed, so it would appear twice.
+            test "$(awk '/^# Changelog$/ {n++} END {print n+0}' /tmp/CHANGELOG.md)" = 1
+            ~/bin/git-cliff --unreleased --strip all -o changelog-preview.md
+            cat changelog-preview.md
+      - store_artifacts:
+          path: changelog-preview.md
+
+  commitlint:
+    docker:
+      - image: cimg/node:24.22
+    resource_class: small
+    steps:
+      - checkout
+      - setup-bun
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run:
+          name: Lint commit messages since develop
+          command: |
+            base=$(git merge-base HEAD origin/develop 2> /dev/null || git rev-list --max-parents=0 HEAD)
+            bunx --no-install commitlint --from "$base" --to HEAD --verbose
+
+  release-build:
+    executor: nix
+    steps:
+      - checkout
+      - setup-nix
+      - attach_workspace:
+          at: .
+      - run:
+          name: Check the tag matches the version
+          command: |
+            version=$(sed -n 's/^EASYUTILS_VERSION=//p' lib/std/version.sh)
+            test "$CIRCLE_TAG" = "v$version"
+      - run:
+          name: Build the archive and checksums
+          command: nix develop -c bash scripts/dist.sh dist
+      - run:
+          name: Create the draft release
+          command: |
+            prerelease=
+            case $CIRCLE_TAG in *-*) prerelease=--prerelease ;; esac
+            nix develop -c gh release create "$CIRCLE_TAG" --repo farhnkrnapratma/easyutils \
+              --draft --verify-tag $prerelease --title "$CIRCLE_TAG" --notes-file notes.md dist/*
+      - persist_to_workspace:
+          root: .
+          paths: [dist]
+
+  publish-installer:
+    executor: nix
+    steps:
+      - checkout
+      - setup-nix
+      - attach_workspace:
+          at: .
+      - run:
+          name: Fetch every release tag
+          command: git fetch --quiet --force --tags origin
+      - run:
+          name: Verify the published signatures
+          command: |
+            nix develop -c bash -c '
+              set -euo pipefail
+              test "$(gh release view "$CIRCLE_TAG" --repo farhnkrnapratma/easyutils --json isDraft -q .isDraft)" = false
+              gh release download "$CIRCLE_TAG" --repo farhnkrnapratma/easyutils -D signed -p "*.asc" -p "*SUMS"
+              export GNUPGHOME=$(mktemp -d)
+              gpg --batch --import KEYS
+              for sums in SHA512SUMS B2SUMS SHA256SUMS; do
+                cmp -s "signed/$sums" "dist/$sums"
+                gpg --batch --status-fd 1 --verify "signed/$sums.asc" "signed/$sums" \
+                  | grep -q "VALIDSIG .* 440D2C6DF110AF257A97C26507723A92A04788B3$"
+              done
+              (cd dist && sha512sum -c --ignore-missing ../signed/SHA512SUMS)'
+      - run:
+          name: Upload install.sh and latest to sh.fkp.my.id
+          # A bucket-scoped R2 token only works on the S3 API: its key id is the
+          # token id and its secret the SHA-256 of the token.
+          command: |
+            nix shell --inputs-from . nixpkgs#curl nixpkgs#jq -c bash -c '
+              set -euo pipefail
+              key=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+                "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/tokens/verify" | jq -r .result.id)
+              secret=$(printf "%s" "$CLOUDFLARE_API_TOKEN" | sha256sum | cut -d" " -f1)
+              put() {
+                curl -fsS --aws-sigv4 aws:amz:auto:s3 --user "$key:$secret" -X PUT \
+                  -H "Content-Type: $3" -H "Cache-Control: public, max-age=300" --data-binary "@$2" \
+                  "https://$CLOUDFLARE_ACCOUNT_ID.r2.cloudflarestorage.com/easyutils-sh/easyutils/$1" > /dev/null
+              }
+              put install.sh dist/install.sh "text/x-shellscript; charset=utf-8"
+              # latest follows every release until the first final 0.x release, then only finals.
+              move=1
+              case $CIRCLE_TAG in
+                *-*) for t in $(git tag --list "v0.*"); do case $t in *-*) ;; *) move=0 ;; esac; done ;;
+              esac
+              if [ "$move" = 1 ]; then
+                printf "%s\n" "$CIRCLE_TAG" > latest && put latest latest "text/plain; charset=utf-8"
+              else
+                echo "pre-release after a final release: latest is not moved"
+              fi
+              curl -fsSL "https://sh.fkp.my.id/easyutils/install.sh?ci=$CIRCLE_BUILD_NUM" | cmp -s - dist/install.sh'
+
+workflows:
+  ci:
+    jobs:
+      - reuse
+      - nix
+      - secrets
+      - commitlint
+      - changelog
+      - release-gate-test
+      # glibc, busybox and the oldest supported bash on every PR; the other distros on release PRs
+      - test:
+          matrix:
+            alias: test-matrix
+            parameters:
+              image: ["debian:stable-slim", "alpine:latest", "bash:4.4"]
+      - test:
+          filters:
+            branches:
+              only: /^release\/.*/
+          matrix:
+            alias: test-matrix-release
+            parameters:
+              image: ["ubuntu:20.04", "fedora:latest", "opensuse/tumbleweed:latest", "archlinux:latest"]
+  release:
+    jobs:
+      - release-gate:
+          filters: &tags
+            tags:
+              only: /^v.*/
+            branches:
+              ignore: /.*/
+      - release-build:
+          context: easyutils-release
+          requires: [release-gate]
+          filters: *tags
+      - hold-publish:
+          type: approval
+          requires: [release-build]
+          filters: *tags
+      - publish-installer:
+          context: [easyutils-release, easyutils-r2]
+          requires: [hold-publish]
+          filters: *tags

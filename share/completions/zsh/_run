@@ -1,0 +1,39 @@
+#compdef run
+
+_run_targets()
+{
+  local -a targets config_args
+  local line idx
+  idx=${words[(I)(-f|--file)]}
+  if (( idx > 0 )); then
+    config_args=(--file "${words[idx + 1]}")
+  fi
+  for line in ${(f)"$(_call_program targets run $config_args --targets 2> /dev/null)"}; do
+    targets+=("${${line%%$'\t'*}//:/\\:}:${line#*$'\t'}")
+  done
+  _describe -t targets 'run target' targets
+}
+
+_run_rest()
+{
+  _alternative 'targets:run target:_run_targets' 'files:file:_files'
+}
+
+_arguments -s -S \
+  '(-n --dry-run)'{-n,--dry-run}'[Show commands without executing]' \
+  '(-l --list)'{-l,--list}'[List variables and targets]' \
+  '--targets[Print targets and commands, tab separated]' \
+  '(-f --file)'{-f+,--file=}'[Use this run.toml]:config file:_files' \
+  '*'{-s+,--set=}'[Override a variable (NAME=VALUE)]:assignment:' \
+  '--init[Create a starter run.toml in the current directory]' \
+  '(--no-log --disable-log)'{--no-log,--disable-log}'[Disable file logging]' \
+  '--no-color[Disable colored output]' \
+  '--trust[Trust the project file without asking, then run it]' \
+  '(-c --gen-config)'{-c,--gen-config}'[Generate default config]' \
+  '--self-update[Update easyutils to the latest release]' \
+  '--self-uninstall[Remove easyutils]' \
+  '--self-purge[Remove easyutils and its data]' \
+  '(-V --version)'{-V,--version}'[Print the version]' \
+  '(-h --help)'{-h,--help}'[Show help]' \
+  '1:run target:_run_targets' \
+  '*::argument:_run_rest'
